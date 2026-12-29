@@ -28,6 +28,10 @@ jobs:
       - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo +stable test --workspace --locked
       - run: cargo +stable test --workspace --locked --release
+      - run: cargo +stable test --locked --example simplicial_homology
+      - run: cargo +stable test --locked --example lattice_partition --test shape_capped_network
+      - run: cargo +stable test --locked --example code_weight_enumerator
+      - run: cargo +stable test --locked --example graph_spanning_trees --test laplacian_determinant_reconstruction
       - run: cargo +stable doc --workspace --locked --no-deps
       - run: python tools/independent_numeric_oracles.py --check
       - run: python tools/alpha2_decimal_oracle.py --check
@@ -86,6 +90,12 @@ jobs:
       - run: cargo +1.85.0 run --locked --release --example sparse_einsum_network
       - run: cargo +1.85.0 test --locked --release --test linear_code_trellis
       - run: cargo +1.85.0 run --locked --release --example linear_code_trellis
+      - name: Test exact code weight enumerators on Rust 1.85
+        run: cargo +1.85.0 test --locked --release --example code_weight_enumerator
+      - name: Export exact weight and trellis profile evidence
+        run: cargo +1.85.0 run --locked --release --example code_weight_enumerator > code-weights.tsv
+      - name: Independently verify weight enumerators and projected ranks
+        run: python tools/code_weight_enumerator_oracle.py code-weights.tsv
       - run: cargo +1.85.0 run --locked --release --example metric_wires
       - name: Validate prime-field linear algebra on Rust 1.85
         run: |
@@ -128,9 +138,31 @@ jobs:
           cargo +1.85.0 test --locked --release --test smith_normal_form
           cargo +1.85.0 test --locked --release --lib smith_normal_form
           cargo +1.85.0 run --locked --release --example smith_normal_form
+      - name: Test exact homology application on Rust 1.85
+        run: cargo +1.85.0 test --locked --release --example simplicial_homology
+      - name: Export exact homology boundary evidence on Rust 1.85
+        run: cargo +1.85.0 run --locked --release --example simplicial_homology -- --grid 8 --emit-entries > homology.tsv
+      - name: Independently verify homology boundary evidence
+        run: python tools/homology_oracle.py homology.tsv
+      - name: Test exact lattice partition functions on Rust 1.85
+        run: cargo +1.85.0 test --locked --release --example lattice_partition --test shape_capped_network
+      - name: Export lattice partition evidence on Rust 1.85
+        run: cargo +1.85.0 run --locked --release --example lattice_partition > partition.tsv
+      - name: Independently verify lattice partition functions
+        run: python tools/lattice_partition_oracle.py partition.tsv
+      - name: Export opt-in sparse shape planning comparison
+        run: cargo +1.85.0 run --locked --release --example lattice_partition -- --compare-shape-plans > planner-comparison.tsv
+      - name: Independently verify shape planning comparison results
+        run: python tools/lattice_partition_oracle.py planner-comparison.tsv --compare-shape-plans
       - name: Validate modular reconstruction on Rust 1.85
         run: cargo +1.85.0 test --locked --release --test modular_reconstruction
       - run: cargo +1.85.0 run --locked --release --example modular_reconstruction
+      - name: Test checked Laplacian bounds and exact graph counts on Rust 1.85
+        run: cargo +1.85.0 test --locked --release --example graph_spanning_trees --test laplacian_determinant_reconstruction
+      - name: Export graph cofactor and reconstruction evidence
+        run: cargo +1.85.0 run --locked --release --example graph_spanning_trees > graph-trees.tsv
+      - name: Independently verify graph determinants, congruences, ranks and Smith factors
+        run: python tools/graph_spanning_trees_oracle.py graph-trees.tsv
       - run: python tools/modular_reconstruction_oracle.py --check
       - name: Validate exact rank certificates on Rust 1.85
         run: cargo +1.85.0 test --locked --release --test rank_certificate
