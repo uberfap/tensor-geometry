@@ -63,6 +63,15 @@ Requires Rust **1.85** or later. No production dependencies or unsafe Rust.
 The Cargo package is `tensor-geometry` and the Rust import is `tensor_geometry`.
 Versions published under the old name remain in the [adelica release archive].
 
+## In development: fraction-free integer elimination
+
+The development branch adds opt-in exact rank and square determinants on
+arbitrary-precision integer matrices, using checked Bareiss updates and
+replayable row pivots. It does not change the published 0.14.0 API or the
+default determinant path.
+[Development guide](docs/fraction-free-integer.md) ·
+[Runnable comparison](examples/fraction_free.rs).
+
 ## New in 0.14.0: exact rational tensor and matrix workflows
 
 This feature release connects arithmetic, tensor execution and dense

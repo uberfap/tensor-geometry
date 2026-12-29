@@ -4,6 +4,11 @@
 
 ### Added
 
+- Opt-in fraction-free arbitrary-precision integer rank and square determinant,
+  with checked exact division, row-pivot replay, independent minor fixtures
+  and resource comparisons against rational determinant-only solving (#259).
+  Existing dispatch, coefficient storage and release version are unchanged.
+
 - Opt-in dense and sparse Laplacian-minor determinant reconstruction
   validates symmetric nonpositive off-diagonal structure and nonnegative
   diagonal dominance, then proves a tighter diagonal-product bound.

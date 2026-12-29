@@ -8,6 +8,7 @@ pub mod big_rational_linear;
 pub mod big_rational_tensor;
 pub mod congruent_rank;
 pub mod exterior;
+pub mod fraction_free;
 pub mod linear_algebra_certificate;
 pub mod linear_codes;
 mod linear_solve;

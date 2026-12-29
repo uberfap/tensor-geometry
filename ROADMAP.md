@@ -108,6 +108,14 @@ The fraction-free integer rank and determinant work
 ([#259](https://github.com/uberfap/tensor-geometry/issues/259)) is a separate
 development branch and is not included in this release.
 
+## Next development: fraction-free integer rank and determinants
+
+Issue [#259](https://github.com/uberfap/tensor-geometry/issues/259) adds an
+opt-in checked Bareiss path with compact replayable pivots, independent
+Leibniz/minor fixtures, and a reproducible work/allocation comparison.
+See [the development guide](docs/fraction-free-integer.md). No automatic
+algorithm selection, release or change to rational APIs.
+
 ## Later directions
 
 - **Arithmetic and tensor networks:** fraction-free and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.
