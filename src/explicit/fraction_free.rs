@@ -73,7 +73,11 @@ pub enum FractionFreeError {
     /// The supplied tape continues beyond complete elimination.
     ExtraPivot { step: usize },
     /// A checked trailing update had nonzero division remainder.
-    NonExactDivision { step: usize, row: usize, column: usize },
+    NonExactDivision {
+        step: usize,
+        row: usize,
+        column: usize,
+    },
 }
 
 impl From<Error> for FractionFreeError {
@@ -93,11 +97,17 @@ impl fmt::Display for FractionFreeError {
             Self::Arithmetic(error) => write!(f, "fraction-free integer arithmetic: {error}"),
             Self::MissingPivot { column } => write!(f, "missing a pivot in active column {column}"),
             Self::InvalidPivot { step, column } => {
-                write!(f, "invalid pivot at step {step}, expected active column {column}")
+                write!(
+                    f,
+                    "invalid pivot at step {step}, expected active column {column}"
+                )
             }
             Self::ExtraPivot { step } => write!(f, "extra pivot at step {step}"),
             Self::NonExactDivision { step, row, column } => {
-                write!(f, "nonexact division at pivot step {step}, cell ({row}, {column})")
+                write!(
+                    f,
+                    "nonexact division at pivot step {step}, cell ({row}, {column})"
+                )
             }
         }
     }
@@ -221,16 +231,15 @@ fn run(
         };
         execution.work(1)?;
         let chosen = if let Some(tape) = supplied {
-            let pivot = tape.get(rank).ok_or(FractionFreeError::MissingPivot { column })?;
+            let pivot = tape
+                .get(rank)
+                .ok_or(FractionFreeError::MissingPivot { column })?;
             if pivot.column != column
                 || pivot.row < rank
                 || pivot.row >= rows
                 || cells[pivot.row * columns + column].is_zero()
             {
-                return Err(FractionFreeError::InvalidPivot {
-                    step: rank,
-                    column,
-                });
+                return Err(FractionFreeError::InvalidPivot { step: rank, column });
             }
             pivot.row
         } else {
