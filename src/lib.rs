@@ -22,6 +22,7 @@ pub mod planar_kappa;
 pub use geometry::{Point, convex_hull};
 pub mod metric_wires;
 mod min_cut;
+pub mod tree_metric;
 pub use min_cut::{MinCutError, MinCutLimits};
 pub mod modular_reconstruction;
 pub mod network_execute;
