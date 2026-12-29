@@ -58,6 +58,42 @@ pub struct FractionFreeReplay {
     pub usage: FractionFreeUsage,
 }
 
+/// Positive row gcds followed by positive column gcds after row extraction.
+///
+/// A zero row or column has content one. The primitive entries are obtained
+/// by exact division by the corresponding row and column factors.
+#[derive(Debug, Eq, PartialEq)]
+pub struct MatrixContents {
+    /// One positive factor per original row.
+    pub rows: Vec<BigInt>,
+    /// One positive factor per original column, computed after row extraction.
+    pub columns: Vec<BigInt>,
+}
+
+/// Rank and determinant of the original matrix with its normalization data.
+#[derive(Debug, Eq, PartialEq)]
+pub struct PrimitiveFractionFreeElimination {
+    /// Exact result for the original matrix, not its primitive reduction.
+    pub outcome: FractionFreeOutcome,
+    /// Pivot choices in the normalized matrix.
+    pub pivots: Vec<FractionFreePivot>,
+    /// Recomputed positive row and column factors.
+    pub contents: MatrixContents,
+    /// Combined preprocessing, elimination and determinant reconstruction usage.
+    pub usage: FractionFreeUsage,
+}
+
+/// Verified outcome and recomputed normalization factors.
+#[derive(Debug, Eq, PartialEq)]
+pub struct PrimitiveFractionFreeReplay {
+    /// Exact result for the original matrix.
+    pub outcome: FractionFreeOutcome,
+    /// Factors independently recomputed from the original entries.
+    pub contents: MatrixContents,
+    /// Combined normalization, replay and reconstruction usage.
+    pub usage: FractionFreeUsage,
+}
+
 /// Failure to complete a checked integer elimination or certificate replay.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -72,6 +108,8 @@ pub enum FractionFreeError {
     InvalidPivot { step: usize, column: usize },
     /// The supplied tape continues beyond complete elimination.
     ExtraPivot { step: usize },
+    /// Content extraction had nonzero division remainder.
+    NonExactContentDivision { row: usize, column: usize },
     /// A checked trailing update had nonzero division remainder.
     NonExactDivision {
         step: usize,
@@ -103,6 +141,9 @@ impl fmt::Display for FractionFreeError {
                 )
             }
             Self::ExtraPivot { step } => write!(f, "extra pivot at step {step}"),
+            Self::NonExactContentDivision { row, column } => {
+                write!(f, "nonexact content division at cell ({row}, {column})")
+            }
             Self::NonExactDivision { step, row, column } => {
                 write!(
                     f,
@@ -176,14 +217,93 @@ fn divide_exact(
     }
 }
 
+// Compute a positive content for a strided row or column of the admitted
+// mutable dense buffer. A zero line is assigned one, never a zero factor.
+// Coordinate traversal is conservatively precharged even if a unit is found.
+fn extract_line(
+    cells: &mut [BigInt],
+    start: usize,
+    stride: usize,
+    len: usize,
+    columns: usize,
+    execution: &mut Budget,
+    arithmetic: &mut BigIntBudget,
+) -> Result<BigInt> {
+    execution.work(len)?;
+    let mut gcd = BigInt::zero();
+    for i in 0..len {
+        let value = &cells[start + i * stride];
+        if value.is_zero() {
+            continue;
+        }
+        gcd = gcd.checked_gcd(value, arithmetic)?;
+        if gcd.try_to_u64() == Some(1) {
+            return Ok(gcd);
+        }
+    }
+    if gcd.is_zero() {
+        return Ok(BigInt::from_u64(1, arithmetic)?);
+    }
+    execution.work(len)?;
+    for i in 0..len {
+        let at = start + i * stride;
+        if cells[at].is_zero() {
+            continue;
+        }
+        let (quotient, remainder) = cells[at].checked_div_rem(&gcd, arithmetic)?;
+        if !remainder.is_zero() {
+            return Err(FractionFreeError::NonExactContentDivision {
+                row: at / columns,
+                column: at % columns,
+            });
+        }
+        cells[at] = quotient;
+    }
+    Ok(gcd)
+}
+
+fn extract_contents(
+    cells: &mut [BigInt],
+    rows: usize,
+    columns: usize,
+    execution: &mut Budget,
+    arithmetic: &mut BigIntBudget,
+) -> Result<MatrixContents> {
+    execution.entries(rows)?;
+    execution.entries(columns)?;
+    let mut row_factors = execution.reserve(rows)?;
+    let mut column_factors = execution.reserve(columns)?;
+    for row in 0..rows {
+        row_factors.push(extract_line(
+            cells,
+            row * columns,
+            1,
+            columns,
+            columns,
+            execution,
+            arithmetic,
+        )?);
+    }
+    for column in 0..columns {
+        column_factors.push(extract_line(
+            cells, column, columns, rows, columns, execution, arithmetic,
+        )?);
+    }
+    Ok(MatrixContents {
+        rows: row_factors,
+        columns: column_factors,
+    })
+}
+
 fn run(
     rows: usize,
     columns: usize,
     entries: &[BigInt],
     supplied: Option<&[FractionFreePivot]>,
+    normalize: bool,
     limits: Limits,
     arithmetic: &mut BigIntBudget,
-) -> Result<FractionFreeElimination> {
+) -> Result<(FractionFreeElimination, Option<MatrixContents>)> {
     let before = (arithmetic.work_used(), arithmetic.bytes_used());
     let mut execution = Budget::new(limits);
     execution.order(2)?;
@@ -207,6 +327,17 @@ fn run(
     for value in entries {
         cells.push(value.checked_clone(arithmetic)?);
     }
+    let contents = if normalize {
+        Some(extract_contents(
+            &mut cells,
+            rows,
+            columns,
+            &mut execution,
+            arithmetic,
+        )?)
+    } else {
+        None
+    };
     let mut pivots = if let Some(tape) = supplied {
         execution.entries(tape.len())?;
         Vec::new()
@@ -280,7 +411,7 @@ fn run(
     if supplied.is_some_and(|tape| tape.len() != rank) {
         return Err(FractionFreeError::ExtraPivot { step: rank });
     }
-    let determinant = if rows != columns {
+    let mut determinant = if rows != columns {
         None
     } else if rank < rows {
         Some(BigInt::zero())
@@ -289,17 +420,31 @@ fn run(
     } else {
         Some(previous)
     };
+    if let (Some(contents), Some(det)) =
+        (&contents, determinant.as_mut().filter(|det| !det.is_zero()))
+    {
+        execution.work(rows)?;
+        execution.work(columns)?;
+        for factor in contents.rows.iter().chain(&contents.columns) {
+            if factor.try_to_u64() != Some(1) {
+                *det = det.checked_mul(factor, arithmetic)?;
+            }
+        }
+    }
     let (requested_bytes, execution_work) = execution.usage();
-    Ok(FractionFreeElimination {
-        outcome: FractionFreeOutcome { rank, determinant },
-        pivots,
-        usage: FractionFreeUsage {
-            execution_work,
-            requested_bytes,
-            arithmetic_work: arithmetic.work_used() - before.0,
-            arithmetic_requested_bytes: arithmetic.bytes_used() - before.1,
+    Ok((
+        FractionFreeElimination {
+            outcome: FractionFreeOutcome { rank, determinant },
+            pivots,
+            usage: FractionFreeUsage {
+                execution_work,
+                requested_bytes,
+                arithmetic_work: arithmetic.work_used() - before.0,
+                arithmetic_requested_bytes: arithmetic.bytes_used() - before.1,
+            },
         },
-    })
+        contents,
+    ))
 }
 
 /// Eliminate a positive-dimensional rectangular matrix of borrowed row-major
@@ -318,7 +463,7 @@ pub fn fraction_free_integer_elimination(
     limits: Limits,
     arithmetic: &mut BigIntBudget,
 ) -> Result<FractionFreeElimination> {
-    run(rows, columns, entries, None, limits, arithmetic)
+    run(rows, columns, entries, None, false, limits, arithmetic).map(|(result, _)| result)
 }
 
 /// Replay an external pivot tape against the caller's trusted integer matrix.
@@ -336,9 +481,71 @@ pub fn replay_fraction_free_integer_elimination(
     limits: Limits,
     arithmetic: &mut BigIntBudget,
 ) -> Result<FractionFreeReplay> {
-    let result = run(rows, columns, entries, Some(pivots), limits, arithmetic)?;
+    let (result, _) = run(
+        rows,
+        columns,
+        entries,
+        Some(pivots),
+        false,
+        limits,
+        arithmetic,
+    )?;
     Ok(FractionFreeReplay {
         outcome: result.outcome,
+        usage: result.usage,
+    })
+}
+
+/// Explicitly extract positive row gcds, then column gcds, before Bareiss
+/// elimination. This opt-in path preserves rational rank and reconstructs a
+/// signed square determinant by multiplying the primitive determinant by all
+/// extracted factors. No factor product is formed for singular or rectangular
+/// input. A zero line has content one. All phases share the same budgets.
+///
+/// Nonzero rows remain primitive after column extraction: any common divisor
+/// of the reduced row also divides the row before column extraction. The
+/// normalization may be more expensive than direct elimination for already
+/// primitive matrices; no automatic dispatch is performed.
+pub fn primitive_fraction_free_integer_elimination(
+    rows: usize,
+    columns: usize,
+    entries: &[BigInt],
+    limits: Limits,
+    arithmetic: &mut BigIntBudget,
+) -> Result<PrimitiveFractionFreeElimination> {
+    let (result, contents) = run(rows, columns, entries, None, true, limits, arithmetic)?;
+    let contents = contents.expect("normalized mode computes contents");
+    Ok(PrimitiveFractionFreeElimination {
+        outcome: result.outcome,
+        pivots: result.pivots,
+        contents,
+        usage: result.usage,
+    })
+}
+
+/// Replay normalized pivots against original integer entries. Contents are
+/// recomputed rather than accepted from an untrusted source.
+pub fn replay_primitive_fraction_free_integer_elimination(
+    rows: usize,
+    columns: usize,
+    entries: &[BigInt],
+    pivots: &[FractionFreePivot],
+    limits: Limits,
+    arithmetic: &mut BigIntBudget,
+) -> Result<PrimitiveFractionFreeReplay> {
+    let (result, contents) = run(
+        rows,
+        columns,
+        entries,
+        Some(pivots),
+        true,
+        limits,
+        arithmetic,
+    )?;
+    let contents = contents.expect("normalized mode computes contents");
+    Ok(PrimitiveFractionFreeReplay {
+        outcome: result.outcome,
+        contents,
         usage: result.usage,
     })
 }

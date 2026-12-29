@@ -8,7 +8,9 @@ use tensor_geometry::{
         big_rational_linear::{BigRationalSquareMode, analyze_big_rational_square},
         big_rational_tensor::BigRationalDenseTensor,
         fraction_free::{
-            fraction_free_integer_elimination, replay_fraction_free_integer_elimination,
+            fraction_free_integer_elimination, primitive_fraction_free_integer_elimination,
+            replay_fraction_free_integer_elimination,
+            replay_primitive_fraction_free_integer_elimination,
         },
     },
 };
@@ -35,6 +37,22 @@ fn compare(label: &str, order: usize, integers: &[BigInt]) {
     )
     .unwrap();
     assert_eq!(direct.outcome, checked.outcome);
+    let normalized =
+        primitive_fraction_free_integer_elimination(order, order, integers, limits, &mut budget())
+            .unwrap();
+    let verified = replay_primitive_fraction_free_integer_elimination(
+        order,
+        order,
+        integers,
+        &normalized.pivots,
+        limits,
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(normalized.outcome, direct.outcome);
+    assert_eq!(normalized.outcome, verified.outcome);
+    assert_eq!(normalized.contents, verified.contents);
+
     let convert = &mut budget();
     let q: Vec<_> = integers
         .iter()
@@ -55,7 +73,7 @@ fn compare(label: &str, order: usize, integers: &[BigInt]) {
         rational.outcome.determinant
     );
     println!(
-        "{label}\t{order}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+        "{label}\t{order}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         direct.outcome.rank,
         det.to_decimal(&mut budget()).unwrap(),
         direct.usage.arithmetic_work,
@@ -63,12 +81,14 @@ fn compare(label: &str, order: usize, integers: &[BigInt]) {
         direct.usage.arithmetic_requested_bytes,
         rational.usage.arithmetic_requested_bytes,
         direct.pivots.len(),
+        normalized.usage.arithmetic_work,
+        normalized.usage.arithmetic_requested_bytes,
     );
 }
 
 fn main() {
     println!(
-        "case\torder\trank\tdeterminant\tbareiss_work\trational_work\tbareiss_bytes\trational_bytes\tpivots"
+        "case\torder\trank\tdeterminant\tbareiss_work\trational_work\tbareiss_bytes\trational_bytes\tpivots\tprimitive_work\tprimitive_bytes"
     );
     let a: Vec<_> = [0, 2, 3, 4, -5, 6, 7, 8, 9]
         .into_iter()
