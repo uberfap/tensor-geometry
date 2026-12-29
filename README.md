@@ -83,6 +83,15 @@ original rational entries. See the [development guide](docs/denominator-cleared.
 and [comparison example](examples/denominator_cleared.rs). Existing
 rational elimination and the published 0.14.0 API are unchanged.
 
+## In development: finite tree-metric certificates
+
+The optional tree-metric recognizer returns an exact half-tick weighted
+tree or a four-site obstruction from an existing validated finite
+metric. Independently replay the result against the original distances.
+See the [development guide](docs/tree-metric.md) and
+[wire cut-sum example](examples/tree_metric.rs). No planar or modular
+embedding claim is made; the published 0.14.0 API is unchanged.
+
 ## New in 0.14.0: exact rational tensor and matrix workflows
 
 This feature release connects arithmetic, tensor execution and dense

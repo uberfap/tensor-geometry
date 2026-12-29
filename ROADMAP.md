@@ -127,6 +127,15 @@ with canonical rational determinant recovery, checked replay, cumulative
 budgets and independent rational minor fixtures. See the [development
 guide](docs/denominator-cleared.md). No change to existing rational dispatch.
 
+## Next development: finite tree-metric certificates
+
+Issue [#279](https://github.com/uberfap/tensor-geometry/issues/279) checks
+the rooted four-point condition of a validated finite metric, constructs
+a half-tick weighted tree or returns a specific obstruction, and
+independently replays every path distance and the tree topology. See
+the [development guide](docs/tree-metric.md). This does not certify
+Euclidean, planar, or modular realizability.
+
 ## Later directions
 
 - **Arithmetic and tensor networks:** fraction-free and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.
