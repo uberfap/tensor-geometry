@@ -19,6 +19,11 @@
   and independent exact rational minor fixtures (#277). Existing rational
   dispatch and release version are unchanged.
 
+- Opt-in exact finite tree-metric recognition, constructive half-tick
+  weighted-tree certificates or four-site pair-sum obstructions, and
+  independent topology and path-distance replay (#279). Includes an
+  exact tree-edge wire-cut cost comparison, no planar embedding claim.
+
 - Opt-in dense and sparse Laplacian-minor determinant reconstruction
   validates symmetric nonpositive off-diagonal structure and nonnegative
   diagonal dominance, then proves a tighter diagonal-product bound.

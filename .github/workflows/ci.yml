@@ -97,6 +97,10 @@ jobs:
       - name: Independently verify weight enumerators and projected ranks
         run: python tools/code_weight_enumerator_oracle.py code-weights.tsv
       - run: cargo +1.85.0 run --locked --release --example metric_wires
+      - name: Validate finite tree metric certificates on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --test tree_metric
+          cargo +1.85.0 run --locked --release --example tree_metric
       - name: Validate prime-field linear algebra on Rust 1.85
         run: |
           cargo +1.85.0 test --locked --release --test prime_field_linear_algebra
