@@ -119,6 +119,14 @@ Issue [#275](https://github.com/uberfap/tensor-geometry/issues/275) adds
 explicit primitive row/column content extraction, checked factor
 reconstruction, and normalized replay.
 
+## Next development: rational denominator-cleared rank and determinant
+
+Issue [#277](https://github.com/uberfap/tensor-geometry/issues/277) adds
+an opt-in row-denominator LCM bridge to the checked integer backend,
+with canonical rational determinant recovery, checked replay, cumulative
+budgets and independent rational minor fixtures. See the [development
+guide](docs/denominator-cleared.md). No change to existing rational dispatch.
+
 ## Later directions
 
 - **Arithmetic and tensor networks:** fraction-free and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.

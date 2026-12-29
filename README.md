@@ -74,6 +74,15 @@ default determinant path.
 [Development guide](docs/fraction-free-integer.md) ·
 [Runnable comparison](examples/fraction_free.rs).
 
+## In development: rational denominator clearing
+
+The optional row-LCM bridge computes exact rational ranks and square
+determinants using the checked fraction-free integer backend, with
+reconstructed determinants and replay of integer pivots from the
+original rational entries. See the [development guide](docs/denominator-cleared.md)
+and [comparison example](examples/denominator_cleared.rs). Existing
+rational elimination and the published 0.14.0 API are unchanged.
+
 ## New in 0.14.0: exact rational tensor and matrix workflows
 
 This feature release connects arithmetic, tensor execution and dense
