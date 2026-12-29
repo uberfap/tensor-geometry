@@ -115,6 +115,9 @@ opt-in checked Bareiss path with compact replayable pivots, independent
 Leibniz/minor fixtures, and a reproducible work/allocation comparison.
 See [the development guide](docs/fraction-free-integer.md). No automatic
 algorithm selection, release or change to rational APIs.
+Issue [#275](https://github.com/uberfap/tensor-geometry/issues/275) adds
+explicit primitive row/column content extraction, checked factor
+reconstruction, and normalized replay.
 
 ## Later directions
 
