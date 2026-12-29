@@ -65,9 +65,11 @@ Versions published under the old name remain in the [adelica release archive].
 
 ## In development: fraction-free integer elimination
 
-The development branch adds opt-in exact rank and square determinants on
+The unreleased source adds opt-in exact rank and square determinants on
 arbitrary-precision integer matrices, using checked Bareiss updates and
-replayable row pivots. It does not change the published 0.14.0 API or the
+replayable row pivots. A separate opt-in normalization extracts positive
+row and column contents with checked determinant reconstruction. It does not
+change the published 0.14.0 API or the
 default determinant path.
 [Development guide](docs/fraction-free-integer.md) ·
 [Runnable comparison](examples/fraction_free.rs).
