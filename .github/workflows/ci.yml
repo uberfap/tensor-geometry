@@ -124,6 +124,11 @@ jobs:
           cargo +1.85.0 test --locked --release --test big_rational_linear
           cargo +1.85.0 run --locked --release --example big_rational_linear
       - run: python tools/big_rational_linear_oracle.py --check
+      - name: Validate denominator-cleared rational elimination on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --test denominator_cleared
+          cargo +1.85.0 run --locked --release --example denominator_cleared
+      - run: python tools/denominator_cleared_oracle.py --check
       - name: Validate wide rational square matrices and replay on Rust 1.85
         run: |
           cargo +1.85.0 test --locked --release --test big_rational_square

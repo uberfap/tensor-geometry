@@ -9,6 +9,11 @@
   and resource comparisons against rational determinant-only solving (#259).
   Existing dispatch, coefficient storage and release version are unchanged.
 
+- Opt-in rational denominator clearing for fraction-free rank and determinants,
+  with positive row LCMs, progressive cancellation, bounded pivot replay
+  and independent exact rational minor fixtures (#277). Existing rational
+  dispatch and release version are unchanged.
+
 - Opt-in dense and sparse Laplacian-minor determinant reconstruction
   validates symmetric nonpositive off-diagonal structure and nonnegative
   diagonal dominance, then proves a tighter diagonal-product bound.

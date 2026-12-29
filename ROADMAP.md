@@ -116,6 +116,14 @@ Leibniz/minor fixtures, and a reproducible work/allocation comparison.
 See [the development guide](docs/fraction-free-integer.md). No automatic
 algorithm selection, release or change to rational APIs.
 
+## Next development: rational denominator-cleared rank and determinant
+
+Issue [#277](https://github.com/uberfap/tensor-geometry/issues/277) adds
+an opt-in row-denominator LCM bridge to the checked integer backend,
+with canonical rational determinant recovery, checked replay, cumulative
+budgets and independent rational minor fixtures. See the [development
+guide](docs/denominator-cleared.md). No change to existing rational dispatch.
+
 ## Later directions
 
 - **Arithmetic and tensor networks:** fraction-free and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.
