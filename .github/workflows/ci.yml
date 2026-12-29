@@ -136,7 +136,7 @@ jobs:
       - run: python tools/big_rational_square_oracle.py --check
       - name: Validate fraction-free integer elimination and replay on Rust 1.85
         run: |
-          cargo +1.85.0 test --locked --release --test fraction_free
+          cargo +1.85.0 test --locked --release --test fraction_free --test primitive_fraction_free
           cargo +1.85.0 run --locked --release --example fraction_free
       - run: python tools/fraction_free_oracle.py --check
       - name: Validate bounded signed integer arithmetic on Rust 1.85

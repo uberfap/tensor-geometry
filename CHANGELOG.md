@@ -4,6 +4,11 @@
 
 ### Added
 
+- Opt-in primitive row/column content extraction and checked factor replay
+  for fraction-free rank and determinants (#275). Exact determinant
+  reconstruction and cumulative budgets include all phases. No default
+  dispatch change; common-factor work savings are input-dependent.
+
 - Opt-in fraction-free arbitrary-precision integer rank and square determinant,
   with checked exact division, row-pivot replay, independent minor fixtures
   and resource comparisons against rational determinant-only solving (#259).

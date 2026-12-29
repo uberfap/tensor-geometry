@@ -98,3 +98,60 @@ pivot tape is useful, but large common factors can make the integer
 division work substantially worse than rational elimination's cancellations.
 No general performance dominance, pivot heuristic, or automatic fallback
 is claimed. The two paths produce different certificate types.
+
+
+## Optional primitive content reduction
+
+`primitive_fraction_free_integer_elimination` first extracts positive
+row gcds and then positive column gcds of the row-normalized matrix.
+Zero lines use factor one. If the original matrix is A, the resulting
+primitive matrix is B with A = D_r B D_c, where both diagonal factor
+matrices have positive integer entries. Every nonzero column of B is
+primitive by construction. A common divisor of a nonzero row of B
+would divide that row before the column division, contradicting its
+primitive row content. Thus B has primitive nonzero rows and columns.
+
+Invertible diagonal scaling preserves rational rank. For a nonsingular
+square, det(A) = det(B) times the product of all row/column factors; the
+positive factors preserve the determinant sign. The implementation
+multiplies the primitive determinant by each non-unit factor, never
+forming a separate combined product on singular or rectangular input.
+The largest magnitude of a partial product is at most that of the final
+nonzero determinant, although the integer arithmetic implementation
+can still require larger scratch/admission limits.
+
+Replay recomputes content from the trusted original entries before
+checking its pivots. There is no untrusted normalization metadata to
+validate. The report returns both factor vectors; the combined usage
+includes preprocessing, the same admitted matrix buffer, elimination,
+pivot tape (only producer), and final reconstruction. Integer GCD and
+division work consume the same caller-owned budget. Existing direct
+elimination is unchanged.
+
+Reproduce with `cargo test --locked --test primitive_fraction_free`
+and `cargo run --locked --example fraction_free`. The normalized path
+and replay match all 1,622 independent exact fixtures. A separate
+wide separable-factor case verifies a negative determinant and factors
+wider than i128, and tests a singular case where multiplying factors
+would exceed the permitted limb count. Both producer and replay have
+exact and one-short combined budget tests.
+
+The same eight cases above now report content-normalized work and
+requested integer bytes (stable Rust 1.101.0 on Linux):
+
+| Matrix | Primitive work | Primitive bytes |
+| --- | ---: | ---: |
+| 3×3 row swap | 183 | 328 |
+| 3×3 singular | 155 | 288 |
+| 4×4 dense small | 326 | 532 |
+| 6×6 dense small | 1,138 | 1,668 |
+| 8×8 dense small | 2,819 | 3,960 |
+| 4×4 scaled by 2¹²⁸ | 2,855 | 2,208 |
+| 6×6 scaled by 2¹²⁸ | 6,455 | 5,492 |
+| 8×8 scaled by 2¹²⁸ | 12,302 | 10,828 |
+
+For the 8×8 common-content case this is about 209 times less logical
+integer work than direct Bareiss and 5.4 times less than the rational
+path. Already-primitive controls incur extra work. These are exact
+budget charges, not elapsed-time measurements. No automatic selection,
+general speedup, or sparse elimination promise is made.
