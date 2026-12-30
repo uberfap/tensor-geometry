@@ -4,6 +4,20 @@
 
 ### Added
 
+- Opt-in exact mixed dense/sparse integer/rational CRT networks,
+  rational rectangular rank/kernel/affine systems and signed BigInt
+  and rational determinants (#294). Canonical primitive coefficient
+  clearing precedes large products; factored positive scale evidence,
+  independent trusted-input replay and cancellation-before-product
+  materialization preserve bounded arithmetic. Determinants prove
+  structural zero by support matching and factor along support SCCs
+  for tighter magnitude bounds, blockwise field passes and omission of
+  irrelevant rational denominators. Valid zero determinant residues are
+  retained. Exact Fraction oracles, cumulative resource-cap regressions
+  and a weighted rational graph application included. No dependency,
+  unsafe Rust, version or default-dispatch changes.
+
+
 - Integrated batched determinant/Cramer reconstruction into the opt-in
   square and rectangular modular integer solvers. Added certified exact
   dense and sparse integer tensor-network reconstruction and independent

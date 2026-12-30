@@ -167,6 +167,20 @@ sparse storage. See the [development guide](docs/modular-integer-network.md).
 Automatic field generation, automatic arithmetic dispatch, and
 value-aware sparse schedule selection remain separate future work.
 
+
+### Certified rational CRT pipelines (development)
+
+The mixed-storage rational network, rational rectangular affine and signed
+integer/rational determinant bridges are implemented on an opt-in
+development branch, with primitive content and denominator scaling,
+independent verification and cancellable factored materialization.
+Support matching and SCC diagonal blocks certify structural singularity,
+reduce determinant precision and restrict clearing to relevant entries.
+See the [development guide](docs/modular-rational-pipelines.md). Remaining
+work includes peer review/integration with the strategic square solver,
+automatic prime scheduling and broader sparse matrix elimination; there
+is no production-default or release claim.
+
 ## Later directions
 
 - **Arithmetic and tensor networks:** fraction-free and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.

@@ -205,6 +205,29 @@ assert_eq!(result.entries[0].try_to_i128(), Some(-1));
 verify_modular_integer_dense_network(&indices, &factors, &result, limits, &mut budget).unwrap();
 ```
 
+## In development: exact rational CRT pipelines
+
+The opt-in modular rational pipeline connects mixed dense/sparse
+integer/rational tensor networks, rectangular rank and affine solving,
+and signed integer/rational determinants. It removes primitive content
+before clearing denominators, stores canonical positive scale factors
+without forcing a global denominator, and independently verifies exact
+results against the original inputs. Determinants use support matching,
+diagonal blocks and every prime observation (including zero residues).
+
+See the [development guide](docs/modular-rational-pipelines.md) for all
+constructors, verifiers and compact materializers. The
+[rational graph example](examples/modular_rational_graph.rs) certifies
+both a weighted spanning-tree sum and effective resistance:
+
+```text
+cargo +1.85.0 run --example modular_rational_graph
+16 weighted spanning trees: 64951/30030
+Effective resistance R_03: 92482/64951
+```
+
+No default dispatch or published 0.14.0 behavior has changed.
+
 ## In development: finite tree-metric certificates
 
 The optional tree-metric recognizer returns an exact half-tick weighted
