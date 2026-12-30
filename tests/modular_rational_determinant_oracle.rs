@@ -46,6 +46,8 @@ fn direct_fraction_leibniz_rational_determinant_oracle() {
     let mut zero = 0;
     let mut wide = 0;
     let mut restricted = 0;
+    let mut work = 0usize;
+    let mut bytes = 0usize;
     for line in include_str!("fixtures/modular_rational_determinant.txt").lines() {
         let f: Vec<_> = line.split('|').collect();
         let n = f[0].parse().unwrap();
@@ -57,6 +59,8 @@ fn direct_fraction_leibniz_rational_determinant_oracle() {
         let l = ModularIntegerDeterminantLimits::default();
         for _ in 0..2 {
             let r = determinant_modular_rational_matrix(n, &a, &fields, l, &mut b()).unwrap();
+            work += r.execution_work;
+            bytes += r.requested_bytes;
             assert_eq!(
                 r.row_scales, scales,
                 "canonical contributing support row scales: {line}"
@@ -107,6 +111,6 @@ fn direct_fraction_leibniz_rational_determinant_oracle() {
     assert_eq!(cases, 240);
     assert_eq!((zero, wide, restricted), (102, 22, 122));
     eprintln!(
-        "{cases} exact Fraction determinant runs, {zero} singular, {wide} wide, {restricted} noncontributing-support cases; all forged scales rejected"
+        "{cases} exact Fraction determinant runs, {zero} singular, {wide} wide, {restricted} noncontributing-support cases; all forged scales rejected; execution work {work}, requested bytes {bytes}"
     );
 }

@@ -286,35 +286,6 @@ fn support_components(
     Ok((members, ends))
 }
 
-// The determinant is unchanged if all entries between distinct diagonal
-// matched-support SCCs are zeroed. Map physical row/column coordinates
-// to their shared block; a missing matching proves the determinant zero.
-pub(super) fn determinant_support_blocks(
-    order: usize,
-    nonzero: impl Fn(usize, usize) -> bool,
-    execution: &mut ExecutionBudget,
-) -> Result<Option<(Vec<usize>, Vec<usize>)>> {
-    let Some(matching) = support_matching(order, &nonzero, execution)? else {
-        return Ok(None);
-    };
-    let (members, ends) = support_components(order, &nonzero, &matching, execution)?;
-    let mut row_block = execution.reserve(order)?;
-    let mut col_block = execution.reserve(order)?;
-    execution.loop_work(order, 2)?;
-    row_block.resize(order, 0);
-    col_block.resize(order, 0);
-    let mut start = 0;
-    for (block, end) in ends.into_iter().enumerate() {
-        execution.work(end - start)?;
-        for &i in &members[start..end] {
-            row_block[i] = block;
-            col_block[matching[i]] = block;
-        }
-        start = end;
-    }
-    Ok(Some((row_block, col_block)))
-}
-
 fn block_norm_product(
     order: usize,
     entries: &[BigInt],
@@ -376,48 +347,47 @@ fn block_bound(
 // modular elimination. Only the diagonal blocks contribute. Matched
 // columns introduce one global permutation sign; simultaneous ordering
 // of rows and matched columns introduces no further sign.
-struct SupportPlan {
+pub(super) struct SupportPlan {
     matching: Vec<usize>,
     members: Vec<usize>,
     ends: Vec<usize>,
     odd: bool,
 }
-fn determinant_plan(
+impl SupportPlan {
+    // All entries outside these shared row/column block identities can
+    // be omitted without altering the determinant. Primitive rational
+    // row clearing preserves support inside every block.
+    pub(super) fn block_map(
+        &self,
+        order: usize,
+        execution: &mut ExecutionBudget,
+    ) -> Result<(Vec<usize>, Vec<usize>)> {
+        let mut row_block = execution.reserve(order)?;
+        let mut col_block = execution.reserve(order)?;
+        execution.loop_work(order, 2)?;
+        row_block.resize(order, 0);
+        col_block.resize(order, 0);
+        let mut start = 0;
+        for (block, &end) in self.ends.iter().enumerate() {
+            execution.work(end - start)?;
+            for &i in &self.members[start..end] {
+                row_block[i] = block;
+                col_block[self.matching[i]] = block;
+            }
+            start = end;
+        }
+        Ok((row_block, col_block))
+    }
+}
+pub(super) fn determinant_support_plan(
     order: usize,
-    entries: &[BigInt],
-    zero: bool,
+    nonzero: impl Fn(usize, usize) -> bool,
     execution: &mut ExecutionBudget,
-    integer: &mut BigIntBudget,
-) -> Result<(BigInt, Option<SupportPlan>)> {
-    if zero {
-        return Ok((BigInt::zero(), None));
-    }
-    let Some(matching) =
-        support_matching(order, |i, j| !entries[i * order + j].is_zero(), execution)?
-    else {
-        return Ok((BigInt::zero(), None));
+) -> Result<Option<SupportPlan>> {
+    let Some(matching) = support_matching(order, &nonzero, execution)? else {
+        return Ok(None);
     };
-    let (members, ends) = support_components(
-        order,
-        |i, j| !entries[i * order + j].is_zero(),
-        &matching,
-        execution,
-    )?;
-    let mut bound = BigInt::from_u64(1, integer)?;
-    let mut start = 0;
-    for &end in &ends {
-        execution.work(1)?;
-        let local = block_bound(
-            order,
-            entries,
-            &matching,
-            &members[start..end],
-            execution,
-            integer,
-        )?;
-        bound = bound.checked_mul(&local, integer)?;
-        start = end;
-    }
+    let (members, ends) = support_components(order, &nonzero, &matching, execution)?;
     // A cycle of length d has parity d-1; no quadratic inversion scan.
     let mut visited = execution.reserve(order)?;
     execution.work(order)?;
@@ -437,15 +407,39 @@ fn determinant_plan(
             i = matching[i];
         }
     }
-    Ok((
-        bound,
-        Some(SupportPlan {
-            matching,
-            members,
-            ends,
-            odd,
-        }),
-    ))
+    Ok(Some(SupportPlan {
+        matching,
+        members,
+        ends,
+        odd,
+    }))
+}
+fn plan_bound(
+    order: usize,
+    entries: &[BigInt],
+    plan: Option<&SupportPlan>,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<BigInt> {
+    let Some(plan) = plan else {
+        return Ok(BigInt::zero());
+    };
+    let mut bound = BigInt::from_u64(1, integer)?;
+    let mut start = 0;
+    for &end in &plan.ends {
+        execution.work(1)?;
+        let local = block_bound(
+            order,
+            entries,
+            &plan.matching,
+            &plan.members[start..end],
+            execution,
+            integer,
+        )?;
+        bound = bound.checked_mul(&local, integer)?;
+        start = end;
+    }
+    Ok(bound)
 }
 
 // One exact forward elimination with swap parity and unnormalized pivots.
@@ -611,11 +605,39 @@ pub(super) fn determinant_with_budget(
     let (eb, ew) = execution.usage();
     let zero = admit(order, entries, execution, integer)?;
     validate_determinant_fields(fields, max_primes, execution)?;
-    let (bound, plan) = determinant_plan(order, entries, zero, execution, integer)?;
+    let plan = if zero {
+        None
+    } else {
+        determinant_support_plan(order, |i, j| !entries[i * order + j].is_zero(), execution)?
+    };
+    let mut result =
+        determinant_prepared(order, entries, fields, plan.as_ref(), execution, integer)?;
+    let (requested_bytes, execution_work) = execution.usage();
+    result.requested_bytes = requested_bytes - eb;
+    result.execution_work = execution_work - ew;
+    result.arithmetic_work = integer.work_used() - start_work;
+    result.arithmetic_requested_bytes = integer.bytes_used() - start_bytes;
+    Ok(result)
+}
+
+// Only internal callers with fully admitted entries, fields and a support
+// plan derived from trusted inputs may enter this numeric core.
+pub(super) fn determinant_prepared(
+    order: usize,
+    entries: &[BigInt],
+    fields: &[PrimeField],
+    plan: Option<&SupportPlan>,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<ModularIntegerDeterminant> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let (eb, ew) = execution.usage();
+    let bound = plan_bound(order, entries, plan, execution, integer)?;
     let (passes, product) = sufficient_prefix(fields, &bound, execution, integer)?;
     let mut crt = ModularReconstruction::new(passes, integer)?;
     for &f in &fields[..passes] {
-        let value = residue(order, entries, plan.as_ref(), f, execution, integer)?;
+        let value = residue(order, entries, plan, f, execution, integer)?;
         crt.add_prime(f, value, integer)?;
     }
     if *crt.modulus_product() != product {
@@ -679,7 +701,23 @@ pub(super) fn verify_determinant_with_budget(
 ) -> Result<()> {
     let zero = admit(order, entries, execution, integer)?;
     validate_determinant_fields(&candidate.accepted_fields, max_primes, execution)?;
-    let (bound, plan) = determinant_plan(order, entries, zero, execution, integer)?;
+    let plan = if zero {
+        None
+    } else {
+        determinant_support_plan(order, |i, j| !entries[i * order + j].is_zero(), execution)?
+    };
+    verify_determinant_prepared(order, entries, candidate, plan.as_ref(), execution, integer)
+}
+
+pub(super) fn verify_determinant_prepared(
+    order: usize,
+    entries: &[BigInt],
+    candidate: &ModularIntegerDeterminant,
+    plan: Option<&SupportPlan>,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<()> {
+    let bound = plan_bound(order, entries, plan, execution, integer)?;
     if candidate.magnitude_bound.checked_cmp(&bound, integer)? == Ordering::Less {
         return Err(ModularIntegerDeterminantError::MagnitudeBoundMismatch);
     }
@@ -706,7 +744,7 @@ pub(super) fn verify_determinant_with_budget(
         return Err(ModularIntegerDeterminantError::InsufficientModulus);
     }
     for &f in &candidate.accepted_fields {
-        if residue(order, entries, plan.as_ref(), f, execution, integer)?
+        if residue(order, entries, plan, f, execution, integer)?
             != candidate.determinant.mod_u64(f.modulus(), integer)?
         {
             return Err(ModularIntegerDeterminantError::ResidueMismatch {

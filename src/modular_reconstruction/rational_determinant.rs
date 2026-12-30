@@ -3,8 +3,8 @@ use super::{
     ModularIntegerDeterminant, ModularIntegerDeterminantError, ModularIntegerDeterminantLimits,
     ModularRationalRectangularError, ModularRationalRectangularSystem,
     big_determinant::{
-        determinant_support_blocks, determinant_with_budget, validate_determinant_fields,
-        verify_determinant_with_budget,
+        SupportPlan, determinant_prepared, determinant_support_plan, validate_determinant_fields,
+        verify_determinant_prepared,
     },
     rational_rectangular::admit_system,
 };
@@ -153,12 +153,13 @@ fn clear_supported_rows(
     entries: &[BigRational],
     execution: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
-) -> Result<(Vec<BigInt>, Vec<BigRational>)> {
+) -> Result<(Vec<BigInt>, Vec<BigRational>, Option<SupportPlan>)> {
     let support =
-        determinant_support_blocks(order, |i, j| !entries[i * order + j].is_zero(), execution)?;
+        determinant_support_plan(order, |i, j| !entries[i * order + j].is_zero(), execution)?;
     let mut primitive = execution.reserve(entries.len())?;
     let mut scales = execution.reserve(order)?;
-    if let Some((rows, columns)) = support {
+    if let Some(ref plan) = support {
+        let (rows, columns) = plan.block_map(order, execution)?;
         for (i, row) in entries.chunks_exact(order).enumerate() {
             execution.loop_work(order, 3)?;
             let retained = row
@@ -186,7 +187,7 @@ fn clear_supported_rows(
             scales.push(BigRational::from_integer(&one, integer)?);
         }
     }
-    Ok((primitive, scales))
+    Ok((primitive, scales, support))
 }
 
 /// Compute a compact exact rational determinant by canonical primitive
@@ -207,12 +208,13 @@ pub fn determinant_modular_rational_matrix(
     let system = square_system(order, entries);
     admit_system(system, &mut execution, integer)?;
     validate_determinant_fields(fields, limits.max_primes, &mut execution)?;
-    let (primitive, scales) = clear_supported_rows(order, entries, &mut execution, integer)?;
-    let inner = determinant_with_budget(
+    let (primitive, scales, support) =
+        clear_supported_rows(order, entries, &mut execution, integer)?;
+    let inner = determinant_prepared(
         order,
         &primitive,
         fields,
-        limits.max_primes,
+        support.as_ref(),
         &mut execution,
         integer,
     )?;
@@ -261,7 +263,8 @@ pub fn verify_modular_rational_determinant(
             actual: candidate.row_scales.len(),
         });
     }
-    let (primitive, scales) = clear_supported_rows(order, entries, &mut execution, integer)?;
+    let (primitive, scales, support) =
+        clear_supported_rows(order, entries, &mut execution, integer)?;
     execution.work(order)?;
     for (row, (actual, expected)) in candidate.row_scales.iter().zip(&scales).enumerate() {
         admit_rational(actual, integer)?;
@@ -277,11 +280,11 @@ pub fn verify_modular_rational_determinant(
             return Err(ModularRationalDeterminantError::ScaleMismatch { row });
         }
     }
-    verify_determinant_with_budget(
+    verify_determinant_prepared(
         order,
         &primitive,
         &candidate.integer,
-        limits.max_primes,
+        support.as_ref(),
         &mut execution,
         integer,
     )?;
