@@ -126,7 +126,7 @@ impl error::Error for ModularRationalRectangularError {
 }
 type Result<T> = std::result::Result<T, ModularRationalRectangularError>;
 
-fn admit_system(
+pub(super) fn admit_system(
     system: ModularRationalRectangularSystem<'_>,
     execution: &mut ExecutionBudget,
     integer: &BigIntBudget,
@@ -163,10 +163,10 @@ fn admit_system(
     Ok(())
 }
 
-struct ClearedRows {
-    a: Vec<BigInt>,
+pub(super) struct ClearedRows {
+    pub(super) a: Vec<BigInt>,
     b: Vec<BigInt>,
-    scales: Vec<BigRational>,
+    pub(super) scales: Vec<BigRational>,
 }
 impl ClearedRows {
     fn system(&self, source: ModularRationalRectangularSystem<'_>) -> ModularRectangularSystem<'_> {
@@ -180,7 +180,7 @@ impl ClearedRows {
     }
 }
 
-fn clear_rows(
+pub(super) fn clear_rows(
     system: ModularRationalRectangularSystem<'_>,
     execution: &mut ExecutionBudget,
     integer: &mut BigIntBudget,

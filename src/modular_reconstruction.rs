@@ -8,6 +8,7 @@ use crate::explicit::{PrimeField, PrimeFieldError};
 mod batch;
 mod big_determinant;
 mod determinant;
+mod rational_determinant;
 mod rational_rectangular;
 mod rectangular_solve;
 mod square_solve;
@@ -24,6 +25,10 @@ pub use big_determinant::{
 pub use determinant::{
     DeterminantReconstruction, DeterminantReconstructionError, DeterminantReconstructionLimits,
     LaplacianMinorDeterminantError,
+};
+pub use rational_determinant::{
+    ModularRationalDeterminant, ModularRationalDeterminantError,
+    determinant_modular_rational_matrix,
 };
 pub use rational_rectangular::{
     ModularRationalAffineMaterialization, ModularRationalRectangularError,

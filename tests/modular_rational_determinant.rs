@@ -1,0 +1,54 @@
+use tensor_geometry::{
+    big_rational::BigRational,
+    bigint::{BigIntBudget, BigIntLimits},
+    explicit::PrimeField,
+    modular_reconstruction::{
+        ModularIntegerDeterminantLimits, determinant_modular_rational_matrix,
+    },
+};
+fn budget() -> BigIntBudget {
+    BigIntBudget::new(BigIntLimits::default())
+}
+fn rats(v: &[(i128, i128)]) -> Vec<BigRational> {
+    v.iter()
+        .map(|&(n, d)| BigRational::from_i128(n, d, &mut budget()).unwrap())
+        .collect()
+}
+fn fields(v: &[u64]) -> Vec<PrimeField> {
+    v.iter().map(|&p| PrimeField::new(p).unwrap()).collect()
+}
+#[test]
+fn rational_determinants_use_primitive_rows_and_preserve_signed_scale() {
+    let a = rats(&[(2, 3), (4, 3), (10, 7), (5, 7)]);
+    let limits = ModularIntegerDeterminantLimits::default();
+    let r =
+        determinant_modular_rational_matrix(2, &a, &fields(&[19]), limits, &mut budget()).unwrap();
+    // Primitive [1,2;2,1] has determinant -3, original -10/7.
+    assert_eq!(r.integer.determinant.try_to_i128(), Some(-3));
+    assert_eq!(r.row_scales, rats(&[(2, 3), (5, 7)]));
+    let a = rats(&[(0, 1), (1, 3), (5, 7), (0, 1)]);
+    let r =
+        determinant_modular_rational_matrix(2, &a, &fields(&[3]), limits, &mut budget()).unwrap();
+    assert_eq!(r.integer.determinant.try_to_i128(), Some(-1));
+    assert_eq!(r.row_scales, rats(&[(1, 3), (5, 7)]));
+}
+#[test]
+fn rational_content_removed_before_clearing_and_singular_fields_admitted() {
+    let a = rats(&[(1i128 << 31, 3), (1i128 << 31, 5), (0, 1), (1, 7)]);
+    let l = ModularIntegerDeterminantLimits::default();
+    let mut b = BigIntBudget::new(BigIntLimits {
+        max_limbs: 1,
+        ..BigIntLimits::default()
+    });
+    // Primitive [5,3; 0,1], scales [2^31/15,1/7], valid despite naive 2^31*5.
+    let r = determinant_modular_rational_matrix(2, &a, &fields(&[11]), l, &mut b).unwrap();
+    assert_eq!(r.integer.determinant.try_to_i128(), Some(5));
+    assert_eq!(r.row_scales, rats(&[(1i128 << 31, 15), (1, 7)]));
+    let a = rats(&[(0, 1), (0, 1), (1, 7), (2, 7)]);
+    let r = determinant_modular_rational_matrix(2, &a, &[], l, &mut budget()).unwrap();
+    assert!(r.integer.determinant.is_zero());
+    assert_eq!(r.row_scales, rats(&[(1, 1), (1, 7)]));
+    assert!(
+        determinant_modular_rational_matrix(2, &a, &fields(&[3, 3]), l, &mut budget()).is_err()
+    );
+}
