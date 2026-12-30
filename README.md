@@ -19,7 +19,7 @@ bounded arbitrary-precision rational coefficients. Sparse numeric joins
 do not allocate dense ambient arrays.
 
 Compute exact matrix ranks, determinants, inverses and solutions over ℚ
-or a validated prime field. Version 0.14.0 adds a complete dense
+or a validated prime field. Version 0.14.0 introduced a complete dense
 arbitrary-precision rational matrix workflow: solve rectangular systems,
 obtain rank, a particular solution and a nullspace basis or a contradiction,
 compute square determinants and inverses, and replay elementary row
@@ -27,8 +27,12 @@ operations against the trusted input. Reuse those coefficients directly in
 rational tensor contraction. Existing fixed-width and prime-field APIs
 remain opt-in and unchanged; they never silently widen or switch fields.
 
-Use bounded signed integers or reconstruct an integer, fraction or
-determinant from residues when a sufficient bound is available. Exchange
+The 0.15.0-rc.1 candidate extends this foundation to opt-in certified CRT
+workflows: batched integer output reconstruction, exact affine systems,
+mixed dense/sparse integer/rational tensor networks and signed integer
+or rational determinants. Compact scale and minor evidence can be checked
+independently against the original inputs. Strategic square reconstruction
+can stop after a determinant-certified exact multiply-back. Exchange
 integer and pattern data through Matrix Market coordinate text and
 independently verify existing rank, solve, inverse and placement claims
 with their documented witness formats. The new arbitrary-precision row
@@ -50,62 +54,67 @@ two-error bounds apply to independent shared-index hypergraph tensors.
 
 ## Install
 
-Stable release represented by this source:
+This source represents release candidate 0.15.0-rc.1. Install it only
+after its trusted registry publication has completed:
+
+```sh
+cargo add tensor-geometry@=0.15.0-rc.1
+```
+
+The previously verified stable version remains [0.14.0](https://crates.io/crates/tensor-geometry/0.14.0):
 
 ```sh
 cargo add tensor-geometry@=0.14.0
 ```
 
-Install the exact version after its trusted registry publication; until
-then 0.13.0 remains the previously verified stable fallback.
-
 Requires Rust **1.85** or later. No production dependencies or unsafe Rust.
 The Cargo package is `tensor-geometry` and the Rust import is `tensor_geometry`.
 Versions published under the old name remain in the [adelica release archive].
 
-## In development: fraction-free integer elimination
+## New in 0.15.0-rc.1: certified CRT, fraction-free elimination and exact geometry
 
-The unreleased source adds opt-in exact rank and square determinants on
+The candidate adds opt-in exact rank and square determinants on
 arbitrary-precision integer matrices, using checked Bareiss updates and
 replayable row pivots. A separate opt-in normalization extracts positive
-row and column contents with checked determinant reconstruction. It does not
-change the published 0.14.0 API or the
-default determinant path.
-[Development guide](docs/fraction-free-integer.md) ·
-[Runnable comparison](examples/fraction_free.rs).
+row and column contents with checked determinant reconstruction. It does
+not change the default determinant path or existing certificate
+interchange formats.
+[Guide](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/fraction-free-integer.md) ·
+[Runnable comparison](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/examples/fraction_free.rs).
 
-## In development: rational denominator clearing
+### Rational denominator clearing
 
 The optional row-LCM bridge computes exact rational ranks and square
 determinants using the checked fraction-free integer backend, with
 reconstructed determinants and replay of integer pivots from the
-original rational entries. See the [development guide](docs/denominator-cleared.md)
-and [comparison example](examples/denominator_cleared.rs). Existing
-rational elimination and the published 0.14.0 API are unchanged.
+original rational entries. See the [guide](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/denominator-cleared.md)
+and [comparison example](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/examples/denominator_cleared.rs). Existing rational
+elimination remains unchanged.
 
-## In development: multi-prime square solving
+### Multi-prime square solving
 
 The optional modular square solver reconstructs a unique rational solution
 for a nonsingular integer coefficient matrix and multiple integer right-hand
 sides, including inverses with the identity as RHS. It handles arbitrary
 precision, skips singular prime reductions, proves strict CRT uniqueness,
 and independently checks a nonzero modular determinant and exact
-multiply-back. See [the development guide](docs/modular-square-solve.md)
+multiply-back. See [the development guide](https://github.com/uberfap/tensor-geometry/blob/c8c5961392c661027a60401e81c73bc50db0b479/docs/modular-square-solve.md)
 and [runnable example](examples/modular_square_solve.rs). No automatic
 dispatch or general singular affine-system claim.
-The separately opt-in [strategic square CRT solver](docs/modular-square-strategic.md)
+
+The separately opt-in [strategic square CRT solver](https://github.com/uberfap/tensor-geometry/blob/201f2e5c5bd71987427de03d2e1cce36e5ba6a3a/docs/modular-square-strategic.md)
 uses tighter column-L1 bounds or determinant-certified early exact
 multiply-back, with independent exact determinant verification. Existing
 strict square and rectangular defaults are unchanged.
 
-## In development: rectangular rank, kernel and affine block solving
+### Rectangular rank, kernel and affine block solving
 
 The optional modular rectangular solver certifies the exact rank over ℚ
 of arbitrary positive-shape integer matrices, including singular matrices.
 One pivot-minor coordinate certificate describes the entire kernel and
 classifies each right-hand side independently. An optional proof-driven
 search stops as soon as the global exact column span has been verified.
-See the [development guide](docs/modular-rectangular-solve.md) and
+See the [development guide](https://github.com/uberfap/tensor-geometry/blob/7ee3110f0cc80b10d608a9614069ea6a45e83a23/docs/modular-rectangular-solve.md) and
 [runnable example](examples/modular_rectangular_solve.rs). A limited prime
 set or exhausted resource budget is inconclusive, not a rank or
 inconsistency claim.
@@ -142,14 +151,14 @@ assert!(affine.particular_numerators[0].is_some());
 assert!(affine.particular_numerators[1].is_none());
 ```
 
-## In development: shared-modulus batch reconstruction
+### Shared-modulus batch reconstruction
 
 The optional batched CRT accumulator reconstructs an exact signed integer
 coordinate block under explicit uniform or individual magnitude bounds.
 All coordinates share a modulus product and modular inverse per prime.
 Complete prime observation vectors are inserted atomically, and all
 reconstructed coordinates undergo independent residue replay. See the
-[development guide](docs/modular-batch-reconstruction.md) and
+[development guide](https://github.com/uberfap/tensor-geometry/blob/c214671d41367cfd994e1a338741870e8dfff1e7/docs/modular-batch-reconstruction.md) and
 [wide tensor contraction example](examples/modular_batch_reconstruction.rs).
 Existing scalar and tensor execution dispatch are unchanged.
 
@@ -167,7 +176,7 @@ assert_eq!(values[1].try_to_i128(), Some(11));
 crt.verify_signed(&values, BatchMagnitudeBounds::Uniform(&bound), &mut budget).unwrap();
 ```
 
-## In development: certified dense and sparse integer CRT networks
+### Certified dense and sparse integer CRT networks
 
 The integrated opt-in integer network APIs evaluate exact prime-field
 contractions internally and reconstruct all output coordinates beyond
@@ -176,7 +185,7 @@ and strict CRT uniqueness certify the result. Sparse output support is
 the union of the complete prime supports, so omitted coordinates are
 proved zero without densifying huge ambient shapes. Both APIs have
 independent trusted-input verifiers and cumulative resource limits.
-See the [development guide](docs/modular-integer-network.md),
+See the [development guide](https://github.com/uberfap/tensor-geometry/blob/73539af0cb5c87059f3efe06a66116b7cbff01c9/docs/modular-integer-network.md),
 [dense example](examples/modular_integer_network.rs) and
 [sparse example](examples/modular_sparse_integer_network.rs).
 
@@ -209,7 +218,7 @@ assert_eq!(result.entries[0].try_to_i128(), Some(-1));
 verify_modular_integer_dense_network(&indices, &factors, &result, limits, &mut budget).unwrap();
 ```
 
-## In development: exact rational CRT pipelines
+### Exact rational CRT pipelines
 
 The opt-in modular rational pipeline connects mixed dense/sparse
 integer/rational tensor networks, rectangular rank and affine solving,
@@ -219,7 +228,7 @@ without forcing a global denominator, and independently verifies exact
 results against the original inputs. Determinants use support matching,
 diagonal blocks and every prime observation (including zero residues).
 
-See the [development guide](docs/modular-rational-pipelines.md) for all
+See the [development guide](https://github.com/uberfap/tensor-geometry/blob/d6ad50bc16cdddf01050889aade7350fb6228414/docs/modular-rational-pipelines.md) for all
 constructors, verifiers and compact materializers. The
 [rational graph example](examples/modular_rational_graph.rs) certifies
 both a weighted spanning-tree sum and effective resistance:
@@ -232,19 +241,28 @@ Effective resistance R_03: 92482/64951
 
 No default dispatch or published 0.14.0 behavior has changed.
 
-## In development: finite tree-metric certificates
+### Finite tree-metric certificates
 
 The optional tree-metric recognizer returns an exact half-tick weighted
 tree or a four-site obstruction from an existing validated finite
 metric. Independently replay the result against the original distances.
-See the [development guide](docs/tree-metric.md) and
-[wire cut-sum example](examples/tree_metric.rs). No planar or modular
-embedding claim is made; the published 0.14.0 API is unchanged.
+See the [guide](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/tree-metric.md) and
+[wire cut-sum example](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/examples/tree_metric.rs). No planar or modular
+embedding claim is made.
 
-## New in 0.14.0: exact rational tensor and matrix workflows
+### Shape-capped sparse plans and Laplacian-minor determinants
+
+The candidate also adds opt-in tighter private-axis sparse support bounds
+with maximum single-tensor ambient volume, and dense or sparse
+Laplacian-minor validation for a tighter diagonal-product determinant
+bound. The planner can report cap exhaustion even when a feasible
+schedule exists; no global optimization or automatic determinant
+dispatch change is claimed. See the candidate case studies below.
+
+## Introduced in 0.14.0: exact rational tensor and matrix workflows
 
 This feature release connects arithmetic, tensor execution and dense
-exact linear algebra. The following five workflows are added in
+exact linear algebra. The following five workflows were added in
 0.14.0; the existing signed and prime-field APIs remain unchanged.
 
 | Workflow | Start with | Checked result |
@@ -258,8 +276,9 @@ exact linear algebra. The following five workflows are added in
 Choose the explicit coefficient representation rather than relying on
 automatic dispatch. The fixed-width rational APIs are useful when reduced
 numerators and denominators fit signed i128; for wide data or intermediates
-use `BigRational` explicitly. All network operands must have the same
-coefficient representation and storage kind. Sparse execution does not
+use `BigRational` explicitly. The original direct rational network APIs require the same
+coefficient representation and storage kind for all operands; use the
+separately opt-in mixed rational CRT pipeline for heterogeneous factors. Sparse execution does not
 densify, while the planner still uses dense-model shape and operation-count
 estimates and representable ambient offsets. The explicit work and buffer
 limits are separate from the caller-owned cumulative limb/work/byte
@@ -1279,51 +1298,50 @@ see [Contributing] and the [issue tracker].
 To migrate an older adelica project, update the Cargo package name to
 `tensor-geometry` and Rust imports from `adelica::` to `tensor_geometry::`.
 
-## Development case studies
+## Candidate case studies (0.15.0-rc.1)
 
-The [reproducible integral homology and torsion application](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/homology-benchmark.md)
+The [reproducible integral homology and torsion application](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/homology-benchmark.md)
 combines the existing sparse contraction, Smith normal form, independent
 witness replay and prime-field ranks. It verifies five finite complexes,
 including torsion in a real projective plane and Klein bottle, against
 an independent standard-library oracle. Run
-`cargo run --locked --release --example simplicial_homology` from the
-development source checkout; this example is not in the published 0.14.0
-archive.
+`cargo run --locked --release --example simplicial_homology` from this candidate
+source checkout; this example is not in the published 0.14.0 archive.
 
-The [lattice partition function benchmark](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/lattice-partition-benchmark.md)
+The [lattice partition function benchmark](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/lattice-partition-benchmark.md)
 computes exact graph-coloring counts and weighted spin sums using the
 existing sparse tensor networks, compares three contraction orders, and
 reconstructs a wider-than-i64 result from validated prime fields. An
 independent row-transfer oracle and direct wide-rational network confirm
 the count. Run `cargo run --locked --release --example lattice_partition`
-from the development checkout.
+from this candidate checkout.
 
-The development-only [shape-capped sparse planning comparison](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/sparse-shape-planning.md)
+The [shape-capped sparse planning comparison](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/sparse-shape-planning.md)
 adds an opt-in tighter support bound and maximum single-tensor ambient
 volume. On one 4×6 coloring lattice the capped plan avoids a large
 regression of the original support heuristic, but can still lose to
 dimension-first; a 5×6 case reports a greedy cap failure despite a feasible
 dimension schedule. It does not change default planning.
 Run `cargo run --locked --release --example lattice_partition -- --compare-shape-plans`
-from the development checkout.
+from this candidate checkout.
 
-The [exact code weight-enumerator case study](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/code-weight-enumerator.md)
+The [exact code weight-enumerator case study](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/code-weight-enumerator.md)
 uses existing fixed-order linear-code trellises and sparse transfer
 networks to count all binary and ternary Hamming weights independently of
 direct word enumeration. It reproduces a public `[29,9,13]` code without
 claiming a new bound, checks four MacWilliams dual pairs and verifies wide
 integer coefficients for a 25-block example. Run
 `cargo run --locked --release --example code_weight_enumerator`
-from this development checkout.
+from this candidate checkout.
 
-The development-only [graph spanning-tree and critical-group application](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/graph-spanning-trees.md)
+The [graph spanning-tree and critical-group application](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/graph-spanning-trees.md)
 adds an opt-in validated Laplacian-minor determinant bound. It derives
 the diagonal product from checked matrix structure rather than trusting
 an external bound, reduces the number of modular evaluations on several
 graphs, and independently verifies spanning-tree counts, residues and
 small Smith factors. Run
 `cargo run --locked --release --example graph_spanning_trees`
-from this development checkout. Generic determinant reconstruction is unchanged.
+from this candidate checkout. Generic determinant reconstruction is unchanged.
 
 ## Mathematical references
 

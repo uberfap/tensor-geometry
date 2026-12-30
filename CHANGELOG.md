@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.15.0-rc.1 — 2026-12-30
+
+Integrated release candidate combining the nine engineering increments
+already on main `7e6c5210262a71ad2abc6225c622ee22f7425a22`
+(PRs #265, #267, #269, #271, #273, #274, #276, #278, #280) with
+review drafts #284, #287, #288, #290, #292, #295 and #297, superseding
+the earlier candidate-only scope of #282. Rust 1.85 support, zero
+production dependencies and no unsafe Rust remain unchanged.
+The new crate version is a candidate target, not a publication claim.
 
 ### Added
 
@@ -15,7 +23,7 @@
   irrelevant rational denominators. Valid zero determinant residues are
   retained. Exact Fraction oracles, cumulative resource-cap regressions
   and a weighted rational graph application included. No dependency,
-  unsafe Rust, version or default-dispatch changes.
+  unsafe Rust or default-dispatch changes.
 
 - Opt-in strategic square CRT solves (#296): cheap tighter column L1 bounds
   and optional determinant-certified early exact Cramer replay; independently
@@ -29,15 +37,14 @@
   trusted-input replay (#291), with global oriented magnitude bounds,
   strict prime-prefix preflight and proved sparse support union. Physical
   contraction axes are compiled once and resource accounting is cumulative.
-  No version, default dispatch, unsafe Rust or dependency changes.
+  No default dispatch, unsafe Rust or dependency changes.
 
 - Opt-in modular rectangular integer rank, full kernel and affine block
   solving using nonsingular pivot minors and exact all-row span replay
   (#285). Bounded explicit materialization preserves original variable
   order, including rank-zero and inconsistent RHS. An optional proof-driven
   discovery schedule can stop at certified deficient rank, with all attempts
-  charged cumulatively. Existing dispatch and release version are unchanged.
-
+  charged cumulatively. Existing dispatch is unchanged.
 
 - Opt-in multi-prime exact square integer block solving, including inverse
   via identity RHS. Reconstruct determinant-scaled Cramer numerators under
@@ -45,14 +52,12 @@
   check a nonsingular field and integer multiply-back (#283). No change to
   existing rational or fraction-free dispatch.
 
-
 - Opt-in shared-modulus batched signed integer CRT (#289), with complete
   prime observation vectors, checked transactional updates, uniform or
   coordinatewise magnitude bounds and independent replay. A reproducible
   wide integer tensor contraction consumes one block, and exact independent
   CRT fixtures audit every prefix. Existing scalar APIs and dispatch remain
   unchanged.
-
 
 - Opt-in primitive row/column content extraction and checked factor replay
   for fraction-free rank and determinants (#275). Exact determinant
@@ -62,12 +67,12 @@
 - Opt-in fraction-free arbitrary-precision integer rank and square determinant,
   with checked exact division, row-pivot replay, independent minor fixtures
   and resource comparisons against rational determinant-only solving (#259).
-  Existing dispatch, coefficient storage and release version are unchanged.
+  Existing dispatch and coefficient storage are unchanged.
 
 - Opt-in rational denominator clearing for fraction-free rank and determinants,
   with positive row LCMs, progressive cancellation, bounded pivot replay
   and independent exact rational minor fixtures (#277). Existing rational
-  dispatch and release version are unchanged.
+  dispatch is unchanged.
 
 - Opt-in exact finite tree-metric recognition, constructive half-tick
   weighted-tree certificates or four-site pair-sum obstructions, and
@@ -86,6 +91,14 @@
   oracle tests and reproducible lattice comparison (#268). Existing planner
   defaults and resource admission remain unchanged.
 
+### Verification
+
+- Exact package provenance checks require the complete trusted
+  source/fixture path set and original bytes, reject duplicates,
+  missing/unexpected entries and substituted content, compare Git
+  object bytes for registry installs, and include a seven-test
+  provenance regression gate (#286, #287).
+
 ### Documentation and examples
 
 - Add a reproducible exact binary/ternary code weight-enumerator application
@@ -103,6 +116,23 @@
   row-transfer oracle, reproducible three-order sparse network comparison,
   and a wide weighted spin sum verified by CRT and arbitrary-precision
   rational execution (#266). No core algorithm or dependency changes.
+
+### Scope
+
+- All new production algorithms are opt-in. Existing coefficient
+  representations, default dispatch and public certificate interchange
+  formats are unchanged. The new pivot and topology witnesses are
+  in-memory replay interfaces.
+- Coefficient sizes and cumulative budgets may prevent exact completion;
+  work and byte counters are logical and requested-buffer measures, not
+  wall-clock or peak process-memory guarantees. Normalization and
+  denominator clearing may help or add overhead, depending on input.
+- Finite tree metrics do not certify Euclidean, planar or modular
+  realizability. Sparse shape-bounded planning is greedy and may exhaust
+  its cap even when another schedule is possible.
+
+0.14.0 remains the verified stable release until a stable promotion
+passes its own trusted publication, archive and clean-install gates.
 
 ## 0.14.0 — 2026-12-23
 
