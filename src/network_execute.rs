@@ -6,6 +6,7 @@
 //! `i64`, even when another order would give a representable result.
 
 mod big_rational;
+mod modular_integer;
 mod prime;
 mod rational;
 mod sparse;
@@ -15,6 +16,10 @@ pub use big_rational::{
     execute_big_rational_dense_network, execute_big_rational_sparse_network,
 };
 
+pub use modular_integer::{
+    LabeledIntegerTensor, ModularIntegerNetworkError, ModularIntegerNetworkExecution,
+    ModularIntegerNetworkLimits, execute_modular_integer_dense_network,
+};
 pub use prime::{
     LabeledPrimeTensor, PrimeNetworkError, PrimeNetworkExecution, execute_prime_dense_network,
     execute_prime_sparse_network,
