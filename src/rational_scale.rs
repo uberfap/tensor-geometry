@@ -122,6 +122,30 @@ pub(crate) fn clear_rational(
     Ok(value.numerator().checked_mul(&factor, budget)?)
 }
 
+/// Positive content of a nonzero signed integer collection; zero if the
+/// collection is entirely zero. Admit every coefficient even after the
+/// gcd is one, when no further gcd calculation is needed.
+pub(crate) fn integer_content<'a>(
+    values: impl Iterator<Item = &'a BigInt>,
+    budget: &mut BigIntBudget,
+) -> Result<BigInt> {
+    let mut gcd = BigInt::zero();
+    for value in values {
+        budget.charge_work(1)?;
+        if value.limb_len() > budget.limits().max_limbs {
+            return Err(BigIntError::LimbLimit.into());
+        }
+        if gcd.try_to_u64() != Some(1) && !value.is_zero() {
+            gcd = if gcd.is_zero() {
+                value.checked_clone(budget)?.into_abs()
+            } else {
+                gcd.checked_gcd(value, budget)?
+            };
+        }
+    }
+    Ok(gcd)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

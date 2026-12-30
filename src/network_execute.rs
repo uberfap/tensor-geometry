@@ -9,6 +9,7 @@
 
 mod big_rational;
 mod modular_integer;
+mod modular_rational;
 mod prime;
 mod rational;
 mod sparse;
@@ -18,6 +19,7 @@ pub use big_rational::{
     execute_big_rational_dense_network, execute_big_rational_sparse_network,
 };
 
+pub use crate::rational_scale::RationalScaleError;
 pub use modular_integer::{
     LabeledIntegerTensor, LabeledSparseIntegerTensor, ModularIntegerNetworkError,
     ModularIntegerNetworkExecution, ModularIntegerNetworkLimits, ModularIntegerNetworkVerification,
@@ -25,6 +27,10 @@ pub use modular_integer::{
     ModularSparseIntegerNetworkVerification, execute_modular_integer_dense_network,
     execute_modular_integer_sparse_network, verify_modular_integer_dense_network,
     verify_modular_integer_sparse_network,
+};
+pub use modular_rational::{
+    ExactNetworkEntries, LabeledExactTensor, ModularRationalNetworkError,
+    ModularRationalNetworkExecution, execute_modular_rational_network,
 };
 pub use prime::{
     LabeledPrimeTensor, PrimeNetworkError, PrimeNetworkExecution, execute_prime_dense_network,
