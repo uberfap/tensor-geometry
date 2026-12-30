@@ -136,6 +136,17 @@ independently replays every path distance and the tree topology. See
 the [development guide](docs/tree-metric.md). This does not certify
 Euclidean, planar, or modular realizability.
 
+## Next development: shared-modulus batched CRT
+
+Issue [#289](https://github.com/uberfap/tensor-geometry/issues/289) shares
+the modulus product and modular inverse across a fixed block of signed
+integer output coordinates, with atomic complete-row insertion and bounded
+independent replay. See [the development guide](docs/modular-batch-reconstruction.md).
+The paired and network contraction engines retain their existing dispatch;
+a checked application example reconstructs a wide integer network output
+using internally derived prime-field observations and an explicit bound.
+An automatic arbitrary network reconstruction API is separate future work.
+
 ## Later directions
 
 - **Arithmetic and tensor networks:** fraction-free and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.

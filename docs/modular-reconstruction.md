@@ -89,3 +89,11 @@ The [weighted spanning-tree and critical-group case study](research/graph-spanni
 derives the exact bound, compares actual prime passes, uses independent
 fraction-free integer determinant and GCD-of-minors checks, and explains
 why congruence replay requires a valid bound on the trusted problem.
+
+## Shared-modulus signed block reconstruction (development)
+
+The opt-in [batched CRT API](modular-batch-reconstruction.md) amortizes
+the shared modulus product and inverse over a fixed output-coordinate
+block. The existing scalar CRT primitive and determinant dispatch are
+unchanged. See the independent wide tensor-output verification and
+comparison with repeated scalar accumulators in that guide.
