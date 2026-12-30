@@ -1,11 +1,15 @@
 //! Execute checked networks of labeled dense or sparse integral tensors.
 //!
-//! Both entry points use the pairwise label conventions of
-//! [`crate::network_plan`] and reuse the exact contraction kernel for
-//! their storage. Every materialized intermediate coefficient must fit
-//! `i64`, even when another order would give a representable result.
+//! Entry points use the pairwise label conventions of [`crate::network_plan`]
+//! and checked contraction kernels. In the fixed-width signed entry points
+//! every materialized intermediate coefficient must fit `i64`, even when
+//! another order would give a representable result. The separate opt-in
+//! modular integer entry points reconstruct signed arbitrary-precision
+//! outputs from internally evaluated prime fields.
 
 mod big_rational;
+mod modular_integer;
+mod modular_rational;
 mod prime;
 mod rational;
 mod sparse;
@@ -15,6 +19,21 @@ pub use big_rational::{
     execute_big_rational_dense_network, execute_big_rational_sparse_network,
 };
 
+pub use crate::rational_scale::RationalScaleError;
+pub use modular_integer::{
+    LabeledIntegerTensor, LabeledSparseIntegerTensor, ModularIntegerNetworkError,
+    ModularIntegerNetworkExecution, ModularIntegerNetworkLimits, ModularIntegerNetworkVerification,
+    ModularSparseIntegerNetworkExecution, ModularSparseIntegerNetworkLimits,
+    ModularSparseIntegerNetworkVerification, execute_modular_integer_dense_network,
+    execute_modular_integer_sparse_network, verify_modular_integer_dense_network,
+    verify_modular_integer_sparse_network,
+};
+pub use modular_rational::{
+    ExactNetworkEntries, LabeledExactTensor, ModularRationalNetworkError,
+    ModularRationalNetworkExecution, ModularRationalNetworkMaterialization,
+    ModularRationalNetworkVerification, execute_modular_rational_network,
+    materialize_modular_rational_network, verify_modular_rational_network,
+};
 pub use prime::{
     LabeledPrimeTensor, PrimeNetworkError, PrimeNetworkExecution, execute_prime_dense_network,
     execute_prime_sparse_network,

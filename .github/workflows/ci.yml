@@ -35,6 +35,7 @@ jobs:
       - run: cargo +stable doc --workspace --locked --no-deps
       - run: python tools/independent_numeric_oracles.py --check
       - run: python tools/alpha2_decimal_oracle.py --check
+      - run: python .github/scripts/test_verify_package.py
       - run: python .github/scripts/verify_package.py
       - name: Fetch the published stable and alpha compatibility baselines
         run: git fetch --no-tags --depth=1 origin 3c93737e6ca7524a67ac64bdbbb6c412d710910a 88993e1a93db284091d920d1029447f4359c6657 a8756b752997f97322b5949a95abebdb7861e952 dd72c317ccb93d8491c057b0c3a496c4b8341b82 0aa0564e82ba4ba87a6cb28517790f2f40f999ca
@@ -171,12 +172,34 @@ jobs:
       - name: Validate modular reconstruction on Rust 1.85
         run: cargo +1.85.0 test --locked --release --test modular_reconstruction
       - run: cargo +1.85.0 run --locked --release --example modular_reconstruction
+      - name: Validate shared-modulus batched CRT on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --test modular_batch_reconstruction
+          cargo +1.85.0 run --locked --release --example modular_batch_reconstruction > batch-tensor.tsv
+      - run: python tools/modular_batch_oracle.py --check --check-tensor batch-tensor.tsv
       - name: Test checked Laplacian bounds and exact graph counts on Rust 1.85
         run: cargo +1.85.0 test --locked --release --example graph_spanning_trees --test laplacian_determinant_reconstruction
       - name: Export graph cofactor and reconstruction evidence
         run: cargo +1.85.0 run --locked --release --example graph_spanning_trees > graph-trees.tsv
       - name: Independently verify graph determinants, congruences, ranks and Smith factors
         run: python tools/graph_spanning_trees_oracle.py graph-trees.tsv
+      - name: Validate exact modular square systems on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --test modular_square_solve
+          cargo +1.85.0 run --locked --release --example modular_square_solve
+      - run: python tools/modular_square_solve_oracle.py --check
+      - name: Validate exact modular rectangular systems on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --test modular_rectangular_solve
+          cargo +1.85.0 run --locked --release --example modular_rectangular_solve
+          cargo +1.85.0 run --locked --release --example modular_rectangular_solve -- --oracle > rectangular-evidence.tsv
+          cargo +1.85.0 run --locked --release --example modular_rectangular_solve -- --oracle-proof-driven > rectangular-proof-evidence.tsv
+      - run: python tools/modular_rectangular_oracle.py --check --check-rust rectangular-evidence.tsv
+      - run: python tools/modular_rectangular_oracle.py --check-rust rectangular-proof-evidence.tsv
+      - name: Run exact mixed rational CRT worked example on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --example modular_rational_network
+          cargo +1.85.0 run --locked --release --example modular_rational_network
       - run: python tools/modular_reconstruction_oracle.py --check
       - name: Validate exact rank certificates on Rust 1.85
         run: cargo +1.85.0 test --locked --release --test rank_certificate

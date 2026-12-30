@@ -28,6 +28,7 @@ pub mod modular_reconstruction;
 pub mod network_execute;
 pub mod network_plan;
 mod placement_scale;
+mod rational_scale;
 pub use placement_scale::diameter;
 mod placement_transport;
 pub use placement_transport::placement_transport_cost;

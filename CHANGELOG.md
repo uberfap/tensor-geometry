@@ -1,8 +1,75 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 — 2026-12-30
+
+Stable promotion of the source-identical integrated review candidate
+[PR #298](https://github.com/uberfap/tensor-geometry/pull/298),
+`08a5366a5b78515edc5a511b4dc77897bb23b788`. The candidate passed
+[exact Linux and Windows CI](https://github.com/uberfap/tensor-geometry/actions/runs/52696299160),
+1,392 local stable debug/release tests and doctests, 83 optimized Rust
+1.85 targeted tests, full payload verification and independent fresh
+consumer checks. The core library source and existing test fixtures
+are unchanged. Stable release preparation corrects the mixed rational
+network worked example's insufficient CRT prime (19 > 2 × 9), adds
+an actual runtime regression and executes that example in the existing
+MSRV CI lane. No production API or algorithm changed. The review
+candidate was not published as a prerelease.
+
+Combines the nine engineering increments already on main
+`7e6c5210262a71ad2abc6225c622ee22f7425a22`
+(PRs #265, #267, #269, #271, #273, #274, #276, #278, #280) with
+review drafts #284, #287, #288, #290, #292, #295 and #297, preserving
+their source ancestry. Rust 1.85 support, zero production dependencies
+and no unsafe Rust remain unchanged.
 
 ### Added
+
+- Opt-in exact mixed dense/sparse integer/rational CRT networks,
+  rational rectangular rank/kernel/affine systems and signed BigInt
+  and rational determinants (#294). Canonical primitive coefficient
+  clearing precedes large products; factored positive scale evidence,
+  independent trusted-input replay and cancellation-before-product
+  materialization preserve bounded arithmetic. Determinants prove
+  structural zero by support matching and factor along support SCCs
+  for tighter magnitude bounds, blockwise field passes and omission of
+  irrelevant rational denominators. Valid zero determinant residues are
+  retained. Exact Fraction oracles, cumulative resource-cap regressions
+  and a weighted rational graph application included. No dependency,
+  unsafe Rust or default-dispatch changes.
+
+- Opt-in strategic square CRT solves (#296): cheap tighter column L1 bounds
+  and optional determinant-certified early exact Cramer replay; independently
+  verify the exact determinant magnitude and rational solution. Existing
+  strict square and rectangular defaults remain unchanged; failed early
+  replay consumes the same cumulative resource budgets.
+
+- Integrated batched determinant/Cramer reconstruction into the opt-in
+  square and rectangular modular integer solvers. Added certified exact
+  dense and sparse integer tensor-network reconstruction and independent
+  trusted-input replay (#291), with global oriented magnitude bounds,
+  strict prime-prefix preflight and proved sparse support union. Physical
+  contraction axes are compiled once and resource accounting is cumulative.
+  No default dispatch, unsafe Rust or dependency changes.
+
+- Opt-in modular rectangular integer rank, full kernel and affine block
+  solving using nonsingular pivot minors and exact all-row span replay
+  (#285). Bounded explicit materialization preserves original variable
+  order, including rank-zero and inconsistent RHS. An optional proof-driven
+  discovery schedule can stop at certified deficient rank, with all attempts
+  charged cumulatively. Existing dispatch is unchanged.
+
+- Opt-in multi-prime exact square integer block solving, including inverse
+  via identity RHS. Reconstruct determinant-scaled Cramer numerators under
+  a proven strict magnitude bound, skip singular reductions, and independently
+  check a nonsingular field and integer multiply-back (#283). No change to
+  existing rational or fraction-free dispatch.
+
+- Opt-in shared-modulus batched signed integer CRT (#289), with complete
+  prime observation vectors, checked transactional updates, uniform or
+  coordinatewise magnitude bounds and independent replay. A reproducible
+  wide integer tensor contraction consumes one block, and exact independent
+  CRT fixtures audit every prefix. Existing scalar APIs and dispatch remain
+  unchanged.
 
 - Opt-in primitive row/column content extraction and checked factor replay
   for fraction-free rank and determinants (#275). Exact determinant
@@ -12,12 +79,12 @@
 - Opt-in fraction-free arbitrary-precision integer rank and square determinant,
   with checked exact division, row-pivot replay, independent minor fixtures
   and resource comparisons against rational determinant-only solving (#259).
-  Existing dispatch, coefficient storage and release version are unchanged.
+  Existing dispatch and coefficient storage are unchanged.
 
 - Opt-in rational denominator clearing for fraction-free rank and determinants,
   with positive row LCMs, progressive cancellation, bounded pivot replay
   and independent exact rational minor fixtures (#277). Existing rational
-  dispatch and release version are unchanged.
+  dispatch is unchanged.
 
 - Opt-in exact finite tree-metric recognition, constructive half-tick
   weighted-tree certificates or four-site pair-sum obstructions, and
@@ -36,6 +103,14 @@
   oracle tests and reproducible lattice comparison (#268). Existing planner
   defaults and resource admission remain unchanged.
 
+### Verification
+
+- Exact package provenance checks require the complete trusted
+  source/fixture path set and original bytes, reject duplicates,
+  missing/unexpected entries and substituted content, compare Git
+  object bytes for registry installs, and include a seven-test
+  provenance regression gate (#286, #287).
+
 ### Documentation and examples
 
 - Add a reproducible exact binary/ternary code weight-enumerator application
@@ -53,6 +128,24 @@
   row-transfer oracle, reproducible three-order sparse network comparison,
   and a wide weighted spin sum verified by CRT and arbitrary-precision
   rational execution (#266). No core algorithm or dependency changes.
+
+### Scope
+
+- All new production algorithms are opt-in. Existing coefficient
+  representations, default dispatch and public certificate interchange
+  formats are unchanged. The new pivot and topology witnesses are
+  in-memory replay interfaces.
+- Coefficient sizes and cumulative budgets may prevent exact completion;
+  work and byte counters are logical and requested-buffer measures, not
+  wall-clock or peak process-memory guarantees. Normalization and
+  denominator clearing may help or add overhead, depending on input.
+- Finite tree metrics do not certify Euclidean, planar or modular
+  realizability. Sparse shape-bounded planning is greedy and may exhaust
+  its cap even when another schedule is possible.
+
+Publication of 0.15.0 requires its own trusted registry, archive and
+clean-install verification on Linux and Windows. Version 0.14.0 is the
+previous verified stable release.
 
 ## 0.14.0 — 2026-12-23
 

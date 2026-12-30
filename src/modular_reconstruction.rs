@@ -5,10 +5,50 @@ use std::{cmp::Ordering, error, fmt, mem::size_of};
 use crate::bigint::{BigInt, BigIntBudget, BigIntError};
 use crate::explicit::{PrimeField, PrimeFieldError};
 
+mod batch;
+mod big_determinant;
 mod determinant;
+mod rational_determinant;
+mod rational_rectangular;
+mod rectangular_solve;
+mod square_solve;
+pub use crate::rational_scale::RationalScaleError;
+pub use batch::{
+    BatchMagnitudeBounds, BatchReconstructionError, ModularBatchReconstruction,
+    PrimeBatchCongruence,
+};
+pub use big_determinant::{
+    ModularIntegerDeterminant, ModularIntegerDeterminantError, ModularIntegerDeterminantLimits,
+    ModularIntegerDeterminantVerification, determinant_modular_integer_matrix,
+    verify_modular_integer_determinant,
+};
 pub use determinant::{
     DeterminantReconstruction, DeterminantReconstructionError, DeterminantReconstructionLimits,
     LaplacianMinorDeterminantError,
+};
+pub use rational_determinant::{
+    ModularRationalDeterminant, ModularRationalDeterminantError,
+    ModularRationalDeterminantMaterialization, ModularRationalDeterminantVerification,
+    determinant_modular_rational_matrix, materialize_modular_rational_determinant,
+    verify_modular_rational_determinant,
+};
+pub use rational_rectangular::{
+    ModularRationalAffineMaterialization, ModularRationalRectangularError,
+    ModularRationalRectangularSolve, ModularRationalRectangularSystem,
+    ModularRationalRectangularVerification, materialize_modular_rational_rectangular_solution,
+    solve_modular_rational_rectangular_system, verify_modular_rational_rectangular_solution,
+};
+pub use rectangular_solve::{
+    ModularAffineSolutions, ModularRankDiscovery, ModularRectangularSolution,
+    ModularRectangularSolve, ModularRectangularSolveError, ModularRectangularSolveLimits,
+    ModularRectangularSystem, materialize_modular_rectangular_solution,
+    solve_modular_rectangular_integer_system, verify_modular_rectangular_solution,
+};
+pub use square_solve::{
+    ModularSquareSolution, ModularSquareSolve, ModularSquareSolveError, ModularSquareSolveLimits,
+    ModularSquareStrategicSolve, ModularSquareStrategicVerification, ModularSquareStrategy,
+    solve_modular_square_integer_system, solve_modular_square_integer_system_strategic,
+    verify_modular_square_solution, verify_modular_square_strategic_solution,
 };
 
 /// An exact modular reconstruction could not complete.

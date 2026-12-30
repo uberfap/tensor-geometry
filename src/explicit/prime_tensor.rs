@@ -117,8 +117,47 @@ impl PrimeDenseTensor {
         entries: &[u64],
         limits: Limits,
     ) -> Result<Self, PrimeTensorError> {
-        let mut budget = Budget::new(limits);
-        let shape = Shape::checked(extents, &mut budget)?;
+        Self::new_budgeted(field, extents, entries, &mut Budget::new(limits))
+    }
+
+    pub(crate) fn new_budgeted(
+        field: PrimeField,
+        extents: &[usize],
+        entries: &[u64],
+        budget: &mut Budget,
+    ) -> Result<Self, PrimeTensorError> {
+        let shape = Self::admit_dense_data(field, extents, entries, budget)?;
+        Ok(Self {
+            shape,
+            field,
+            entries: budget.copy(entries)?,
+        })
+    }
+
+    /// The caller already reserved the residue vector in the same execution
+    /// budget. Adopt it rather than allocate a second copy, after all ordinary
+    /// canonical and shape checks.
+    pub(crate) fn from_reduced_owned(
+        field: PrimeField,
+        extents: &[usize],
+        entries: Vec<u64>,
+        budget: &mut Budget,
+    ) -> Result<Self, PrimeTensorError> {
+        let shape = Self::admit_dense_data(field, extents, &entries, budget)?;
+        Ok(Self {
+            shape,
+            field,
+            entries,
+        })
+    }
+
+    fn admit_dense_data(
+        field: PrimeField,
+        extents: &[usize],
+        entries: &[u64],
+        budget: &mut Budget,
+    ) -> Result<Shape, PrimeTensorError> {
+        let shape = Shape::checked(extents, budget)?;
         if entries.len() != shape.volume() {
             return Err(Error::EntryCountMismatch {
                 expected: shape.volume(),
@@ -131,11 +170,7 @@ impl PrimeDenseTensor {
         for (i, &v) in entries.iter().enumerate() {
             canonical(field, i, v)?;
         }
-        Ok(Self {
-            shape,
-            field,
-            entries: budget.copy(entries)?,
-        })
+        Ok(shape)
     }
 
     /// Reduce the coefficients of a signed dense tensor into the chosen field.
@@ -263,6 +298,51 @@ impl PrimeSparseTensor {
             if pair[0].0 == pair[1].0 {
                 return Err(Error::DuplicateCoordinate(pair[0].0).into());
             }
+        }
+        Ok(Self {
+            shape,
+            field,
+            entries,
+        })
+    }
+
+    /// Adopt a sorted canonical residue buffer already reserved and charged
+    /// in the caller's cumulative execution budget.
+    pub(crate) fn from_reduced_owned(
+        field: PrimeField,
+        extents: &[usize],
+        entries: Vec<(usize, u64)>,
+        budget: &mut Budget,
+    ) -> Result<Self, PrimeTensorError> {
+        let shape = Shape::checked(extents, budget)?;
+        budget.entries(entries.len())?;
+        budget.loop_work(entries.len(), 3)?;
+        let mut previous = None;
+        for &(offset, value) in &entries {
+            if offset >= shape.volume() {
+                return Err(Error::LinearOffsetOutOfRange {
+                    offset,
+                    volume: shape.volume(),
+                }
+                .into());
+            }
+            if value == 0 {
+                return Err(Error::ExplicitZero(offset).into());
+            }
+            canonical(field, offset, value)?;
+            if let Some(old) = previous {
+                if old == offset {
+                    return Err(Error::DuplicateCoordinate(offset).into());
+                }
+                if old > offset {
+                    return Err(Error::UnsortedCoordinate {
+                        previous: old,
+                        current: offset,
+                    }
+                    .into());
+                }
+            }
+            previous = Some(offset);
         }
         Ok(Self {
             shape,
