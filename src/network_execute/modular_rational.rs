@@ -13,8 +13,8 @@ use crate::{
     explicit::{Error as TensorError, ExecutionBudget, Limits, PrimeField},
     network_plan::{NetworkIndex, NetworkPlanError},
     rational_scale::{
-        RationalScaleError, admit_rational, exact_quotient, integer_content,
-        primitive_rational_coefficient, rational_lcm,
+        FactoredScale, RationalScaleError, ScaleProductError, admit_rational, admit_scales,
+        exact_quotient, integer_content, primitive_rational_coefficient, rational_lcm,
     },
 };
 use std::{cmp::Ordering, error, fmt};
@@ -106,6 +106,14 @@ impl From<BigIntError> for ModularRationalNetworkError {
 impl From<RationalScaleError> for ModularRationalNetworkError {
     fn from(e: RationalScaleError) -> Self {
         Self::Scale(e)
+    }
+}
+impl From<ScaleProductError> for ModularRationalNetworkError {
+    fn from(e: ScaleProductError) -> Self {
+        match e {
+            ScaleProductError::Storage(e) => Self::Storage(e),
+            ScaleProductError::Scale(e) => Self::Scale(e),
+        }
     }
 }
 impl From<ModularIntegerNetworkError> for ModularRationalNetworkError {
@@ -560,141 +568,6 @@ pub fn verify_modular_rational_network(
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })
-}
-
-// Keep the globally cross-cancelled scale factors separate: the product of
-// the remaining denominators may exceed the limb cap even when an output
-// numerator cancels much of it. Never form that product before cancellation.
-fn admit_scales(
-    scales: &[BigRational],
-    budget: &mut ExecutionBudget,
-    integer: &BigIntBudget,
-) -> Result<(usize, usize)> {
-    budget.entries(scales.len())?;
-    budget.work(scales.len())?;
-    let mut n_count = 0usize;
-    let mut d_count = 0usize;
-    for scale in scales {
-        admit_rational(scale, integer)?;
-        if scale.is_zero() || scale.is_negative() {
-            return Err(RationalScaleError::NonpositiveScale.into());
-        }
-        n_count += usize::from(scale.numerator().try_to_u64() != Some(1));
-        d_count += usize::from(scale.denominator().try_to_u64() != Some(1));
-    }
-    Ok((n_count, d_count))
-}
-struct FactoredScale {
-    // All numerator scale factors are coprime to every denominator factor
-    // after cross-cancellation. Their product must divide every nonzero
-    // reduced output numerator, so forming it once cannot cause a false
-    // limb failure for an otherwise representable nonzero output.
-    numerator_product: BigInt,
-    denominators: Vec<BigInt>,
-}
-impl FactoredScale {
-    fn new(
-        scales: &[BigRational],
-        counts: (usize, usize),
-        budget: &mut ExecutionBudget,
-        integer: &mut BigIntBudget,
-    ) -> Result<Self> {
-        let mut numerators = budget.reserve(counts.0)?;
-        let mut denominators = budget.reserve(counts.1)?;
-        budget.work(scales.len())?;
-        for scale in scales {
-            if scale.numerator().try_to_u64() != Some(1) {
-                numerators.push(scale.numerator().checked_clone(integer)?);
-            }
-            if scale.denominator().try_to_u64() != Some(1) {
-                denominators.push(scale.denominator().checked_clone(integer)?);
-            }
-        }
-        // Cancel all cross factors before any large product. A later
-        // division cannot introduce a previously absent common divisor.
-        for n in &mut numerators {
-            for d in &mut denominators {
-                budget.work(1)?;
-                if n.try_to_u64() == Some(1) {
-                    break;
-                }
-                if d.try_to_u64() == Some(1) {
-                    continue;
-                }
-                let g = n.checked_gcd(d, integer)?;
-                if g.try_to_u64() != Some(1) {
-                    *n = exact_quotient(n, &g, integer)?;
-                    *d = exact_quotient(d, &g, integer)?;
-                }
-            }
-        }
-        budget.work(numerators.len())?;
-        let mut numerator_product = BigInt::from_u64(1, integer)?;
-        for n in numerators {
-            if n.try_to_u64() != Some(1) {
-                numerator_product = numerator_product.checked_mul(&n, integer)?;
-            }
-        }
-        budget.work(denominators.len())?;
-        denominators.retain(|d| d.try_to_u64() != Some(1));
-        // If a conservative sum-of-limb-counts bound proves the denominator
-        // product fits, aggregate once. Otherwise retain factored scales
-        // and allow individual coordinate cancellation before multiplication.
-        budget.work(denominators.len())?;
-        let limb_sum = denominators
-            .iter()
-            .try_fold(0usize, |s, d| s.checked_add(d.limb_len()));
-        if denominators.len() > 1 && limb_sum.is_some_and(|s| s <= integer.limits().max_limbs) {
-            budget.work(denominators.len())?;
-            let mut product = BigInt::from_u64(1, integer)?;
-            for d in &denominators {
-                product = product.checked_mul(d, integer)?;
-            }
-            denominators.clear();
-            denominators.push(product);
-        }
-        Ok(Self {
-            numerator_product,
-            denominators,
-        })
-    }
-    fn apply(
-        &self,
-        value: &BigInt,
-        budget: &mut ExecutionBudget,
-        integer: &mut BigIntBudget,
-    ) -> Result<BigRational> {
-        if value.is_zero() {
-            return Ok(BigRational::zero(integer)?);
-        }
-        let negative = value.is_negative();
-        let mut numerator = value.checked_clone(integer)?.into_abs();
-        let mut denominator = BigInt::from_u64(1, integer)?;
-        for d in &self.denominators {
-            budget.work(1)?;
-            if numerator.try_to_u64() == Some(1) {
-                denominator = denominator.checked_mul(d, integer)?;
-                continue;
-            }
-            let g = numerator.checked_gcd(d, integer)?;
-            if g.try_to_u64() == Some(1) {
-                denominator = denominator.checked_mul(d, integer)?;
-            } else {
-                numerator = exact_quotient(&numerator, &g, integer)?;
-                let remaining = exact_quotient(d, &g, integer)?;
-                if remaining.try_to_u64() != Some(1) {
-                    denominator = denominator.checked_mul(&remaining, integer)?;
-                }
-            }
-        }
-        if self.numerator_product.try_to_u64() != Some(1) {
-            numerator = numerator.checked_mul(&self.numerator_product, integer)?;
-        }
-        if negative {
-            numerator = numerator.into_negated();
-        }
-        Ok(BigRational::from_ratio(&numerator, &denominator, integer)?)
-    }
 }
 
 /// Materialize canonical rational coordinates on request. First cancel

@@ -28,7 +28,8 @@ pub use determinant::{
 };
 pub use rational_determinant::{
     ModularRationalDeterminant, ModularRationalDeterminantError,
-    ModularRationalDeterminantVerification, determinant_modular_rational_matrix,
+    ModularRationalDeterminantMaterialization, ModularRationalDeterminantVerification,
+    determinant_modular_rational_matrix, materialize_modular_rational_determinant,
     verify_modular_rational_determinant,
 };
 pub use rational_rectangular::{

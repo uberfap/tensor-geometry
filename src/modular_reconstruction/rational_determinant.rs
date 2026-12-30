@@ -10,8 +10,8 @@ use super::{
 use crate::{
     big_rational::BigRational,
     bigint::{BigIntBudget, BigIntError},
-    explicit::{Error as TensorError, ExecutionBudget, PrimeField},
-    rational_scale::RationalScaleError,
+    explicit::{Error as TensorError, ExecutionBudget, Limits, PrimeField},
+    rational_scale::{FactoredScale, RationalScaleError, ScaleProductError, admit_scales},
 };
 use std::{error, fmt};
 
@@ -34,6 +34,16 @@ pub struct ModularRationalDeterminant {
 /// Independent rational determinant certificate replay costs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModularRationalDeterminantVerification {
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
+/// Canonically reduced rational determinant and materialization costs.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ModularRationalDeterminantMaterialization {
+    pub determinant: BigRational,
     pub execution_work: usize,
     pub requested_bytes: usize,
     pub arithmetic_work: u64,
@@ -83,6 +93,14 @@ impl From<RationalScaleError> for ModularRationalDeterminantError {
 impl From<BigIntError> for ModularRationalDeterminantError {
     fn from(e: BigIntError) -> Self {
         Self::Scale(e.into())
+    }
+}
+impl From<ScaleProductError> for ModularRationalDeterminantError {
+    fn from(e: ScaleProductError) -> Self {
+        match e {
+            ScaleProductError::Storage(e) => Self::Storage(e),
+            ScaleProductError::Scale(e) => Self::Scale(e),
+        }
     }
 }
 impl fmt::Display for ModularRationalDeterminantError {
@@ -200,6 +218,55 @@ pub fn verify_modular_rational_determinant(
     )?;
     let (requested_bytes, execution_work) = execution.usage();
     Ok(ModularRationalDeterminantVerification {
+        execution_work,
+        requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+/// Materialize a canonical exact rational determinant from its factored
+/// primitive witness. All row scales are admitted and checked positive.
+/// Cross-cancel every scale factor globally, then cancel the signed
+/// determinant against remaining denominator factors before multiplying.
+/// A zero determinant needs no scale product. This checks compact shape
+/// and scale admission; use [verify_modular_rational_determinant] to
+/// independently certify the witness against original inputs.
+pub fn materialize_modular_rational_determinant(
+    candidate: &ModularRationalDeterminant,
+    limits: Limits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularRationalDeterminantMaterialization> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut execution = ExecutionBudget::new(limits);
+    execution.order(2)?;
+    if candidate.order == 0 {
+        return Err(TensorError::ZeroExtent(0).into());
+    }
+    if candidate.row_scales.len() != candidate.order {
+        return Err(ModularRationalDeterminantError::ScaleCountMismatch {
+            expected: candidate.order,
+            actual: candidate.row_scales.len(),
+        });
+    }
+    let counts = admit_scales(&candidate.row_scales, &mut execution, integer)?;
+    let value = &candidate.integer.determinant;
+    if value.limb_len() > integer.limits().max_limbs {
+        return Err(BigIntError::LimbLimit.into());
+    }
+    let determinant = if value.is_zero() {
+        BigRational::zero(integer)?
+    } else {
+        FactoredScale::new(&candidate.row_scales, counts, &mut execution, integer)?.apply(
+            value,
+            &mut execution,
+            integer,
+        )?
+    };
+    let (requested_bytes, execution_work) = execution.usage();
+    Ok(ModularRationalDeterminantMaterialization {
+        determinant,
         execution_work,
         requested_bytes,
         arithmetic_work: integer.work_used() - start_work,

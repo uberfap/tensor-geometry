@@ -89,3 +89,57 @@ fn rational_determinant_replays_original_row_scales_and_integer_sign() {
     let other = rats(&[(2, 3), (4, 3), (5, 7), (10, 7)]);
     assert!(verify_modular_rational_determinant(2, &other, &r, limits, &mut budget()).is_err());
 }
+
+#[test]
+fn materialize_signed_rational_determinants_without_uncancelled_intermediate_products() {
+    use tensor_geometry::explicit::Limits;
+    use tensor_geometry::modular_reconstruction::materialize_modular_rational_determinant;
+    let a = rats(&[(2, 3), (4, 3), (10, 7), (5, 7)]);
+    let limits = ModularIntegerDeterminantLimits::default();
+    let r =
+        determinant_modular_rational_matrix(2, &a, &fields(&[19]), limits, &mut budget()).unwrap();
+    let m = materialize_modular_rational_determinant(&r, Limits::default(), &mut budget()).unwrap();
+    assert_eq!(m.determinant, rats(&[(-10, 7)]).pop().unwrap());
+
+    // 10 huge positive scales then 10 reciprocal scales, and one negative
+    // diagonal entry. The 1,200-bit naive numerator product cannot fit
+    // the four-limb limit; the exact rational determinant is -1.
+    let n = 20;
+    let h = (1i128 << 120) - 1;
+    let a: Vec<_> = (0..n * n)
+        .map(|k| {
+            let i = k / n;
+            let j = k % n;
+            let (num, den) = if i != j {
+                (0, 1)
+            } else if i == 0 {
+                (-h, 1)
+            } else if i < 10 {
+                (h, 1)
+            } else {
+                (1, h)
+            };
+            BigRational::from_i128(num, den, &mut budget()).unwrap()
+        })
+        .collect();
+    let mut b = BigIntBudget::new(BigIntLimits {
+        max_limbs: 4,
+        ..BigIntLimits::default()
+    });
+    let r = determinant_modular_rational_matrix(n, &a, &fields(&[3]), limits, &mut b).unwrap();
+    assert_eq!(r.integer.determinant.try_to_i128(), Some(-1));
+    let m = materialize_modular_rational_determinant(&r, Limits::default(), &mut b).unwrap();
+    assert_eq!(m.determinant, rats(&[(-1, 1)]).pop().unwrap());
+    // Literal zero can skip products even if every nonzero scale is huge.
+    let mut r = r;
+    r.integer.determinant = tensor_geometry::bigint::BigInt::zero();
+    r.row_scales = rats(&[(h, 1); 20]);
+    assert!(
+        materialize_modular_rational_determinant(&r, Limits::default(), &mut b)
+            .unwrap()
+            .determinant
+            .is_zero()
+    );
+    r.row_scales[0] = rats(&[(-1, 1)]).pop().unwrap();
+    assert!(materialize_modular_rational_determinant(&r, Limits::default(), &mut b).is_err());
+}
