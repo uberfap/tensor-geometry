@@ -459,3 +459,349 @@ fn topology_and_all_fields_are_admitted_before_big_denominator_clearing() {
         E::Network(ModularIntegerNetworkError::DuplicatePrime(5))
     );
 }
+
+#[test]
+fn all_rational_pipeline_stages_obey_exact_and_one_short_cumulative_limits() {
+    use tensor_geometry::explicit::Limits;
+    use tensor_geometry::network_execute::{
+        SparseNetworkLimits, materialize_modular_rational_network, verify_modular_rational_network,
+    };
+    let a = rats(&[(2, 3), (-7, 11), (0, 1), (3, 5)]);
+    let b = sr(&[(0, 13, 17), (1, -19, 23)]);
+    let c = ints(&[6, 9]);
+    let input = [
+        LabeledExactTensor {
+            labels: &[0, 1],
+            extents: &[2, 2],
+            entries: ExactNetworkEntries::DenseRational(&a),
+        },
+        LabeledExactTensor {
+            labels: &[1],
+            extents: &[2],
+            entries: ExactNetworkEntries::SparseRational(&b),
+        },
+        LabeledExactTensor {
+            labels: &[2],
+            extents: &[2],
+            entries: ExactNetworkEntries::DenseInteger(&c),
+        },
+    ];
+    let labels = [
+        NetworkIndex {
+            label: 0,
+            cardinality: 2,
+        },
+        NetworkIndex {
+            label: 1,
+            cardinality: 2,
+        },
+        NetworkIndex {
+            label: 2,
+            cardinality: 2,
+        },
+    ];
+    let fields = [
+        field(5),
+        field(7),
+        field(17),
+        field(101),
+        field(103),
+        field(1009),
+        field(1013),
+    ];
+    let l = ModularSparseIntegerNetworkLimits::default();
+    let il = BigIntLimits::default();
+    let run = |l, il| {
+        execute_modular_rational_network(
+            &labels,
+            &input,
+            SparseNetworkOrder::Greedy,
+            &fields,
+            l,
+            &mut BigIntBudget::new(il),
+        )
+    };
+    let r = run(l, il).unwrap();
+    let exact = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_work: r.execution_work,
+                max_bytes: r.requested_bytes,
+                ..Limits::default()
+            },
+            ..l.network
+        },
+        ..l
+    };
+    let ie = BigIntLimits {
+        max_work: r.arithmetic_work,
+        max_bytes: r.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(run(exact, ie).unwrap(), r);
+    let work = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_work: r.execution_work - 1,
+                ..exact.network.execution
+            },
+            ..exact.network
+        },
+        ..exact
+    };
+    let bytes = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_bytes: r.requested_bytes - 1,
+                ..exact.network.execution
+            },
+            ..exact.network
+        },
+        ..exact
+    };
+    assert!(run(work, ie).is_err());
+    assert!(run(bytes, ie).is_err());
+    assert!(
+        run(
+            exact,
+            BigIntLimits {
+                max_work: r.arithmetic_work - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            exact,
+            BigIntLimits {
+                max_bytes: r.arithmetic_requested_bytes - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+
+    let verify =
+        |l, il| verify_modular_rational_network(&labels, &input, &r, l, &mut BigIntBudget::new(il));
+    let v = verify(l, il).unwrap();
+    let exact = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_work: v.execution_work,
+                max_bytes: v.requested_bytes,
+                ..Limits::default()
+            },
+            ..l.network
+        },
+        ..l
+    };
+    let ie = BigIntLimits {
+        max_work: v.arithmetic_work,
+        max_bytes: v.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(verify(exact, ie).unwrap(), v);
+    assert!(
+        verify(
+            ModularSparseIntegerNetworkLimits {
+                network: SparseNetworkLimits {
+                    execution: Limits {
+                        max_work: v.execution_work - 1,
+                        ..exact.network.execution
+                    },
+                    ..exact.network
+                },
+                ..exact
+            },
+            ie
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            ModularSparseIntegerNetworkLimits {
+                network: SparseNetworkLimits {
+                    execution: Limits {
+                        max_bytes: v.requested_bytes - 1,
+                        ..exact.network.execution
+                    },
+                    ..exact.network
+                },
+                ..exact
+            },
+            ie
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            exact,
+            BigIntLimits {
+                max_work: v.arithmetic_work - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            exact,
+            BigIntLimits {
+                max_bytes: v.arithmetic_requested_bytes - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+
+    let materialize =
+        |l, il| materialize_modular_rational_network(&r, l, &mut BigIntBudget::new(il));
+    let m = materialize(Limits::default(), il).unwrap();
+    let exact = Limits {
+        max_work: m.execution_work,
+        max_bytes: m.requested_bytes,
+        ..Limits::default()
+    };
+    let ie = BigIntLimits {
+        max_work: m.arithmetic_work,
+        max_bytes: m.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(materialize(exact, ie).unwrap(), m);
+    assert!(
+        materialize(
+            Limits {
+                max_work: m.execution_work - 1,
+                ..exact
+            },
+            ie
+        )
+        .is_err()
+    );
+    assert!(
+        materialize(
+            Limits {
+                max_bytes: m.requested_bytes - 1,
+                ..exact
+            },
+            ie
+        )
+        .is_err()
+    );
+    assert!(
+        materialize(
+            exact,
+            BigIntLimits {
+                max_work: m.arithmetic_work - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        materialize(
+            exact,
+            BigIntLimits {
+                max_bytes: m.arithmetic_requested_bytes - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+}
+#[test]
+fn mixed_storage_huge_ambient_and_malformed_inputs_are_checked() {
+    use tensor_geometry::explicit::{Error, Limits};
+    use tensor_geometry::network_execute::{
+        ModularRationalNetworkError as E, SparseNetworkLimits, materialize_modular_rational_network,
+    };
+    let v = sr(&[(7, 1, 3), (9999999, -2, 5)]);
+    let scalar = ints(&[21]);
+    let inputs = [
+        LabeledExactTensor {
+            labels: &[1],
+            extents: &[10000000],
+            entries: ExactNetworkEntries::SparseRational(&v),
+        },
+        LabeledExactTensor {
+            labels: &[],
+            extents: &[],
+            entries: ExactNetworkEntries::DenseInteger(&scalar),
+        },
+    ];
+    let labels = [NetworkIndex {
+        label: 1,
+        cardinality: 10000000,
+    }];
+    let l = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_entries: 4,
+                max_bytes: 64000,
+                ..Limits::default()
+            },
+            ..SparseNetworkLimits::default()
+        },
+        ..ModularSparseIntegerNetworkLimits::default()
+    };
+    let run = |input: &[LabeledExactTensor<'_>]| {
+        execute_modular_rational_network(
+            &labels,
+            input,
+            SparseNetworkOrder::Greedy,
+            &[field(17)],
+            l,
+            &mut budget(),
+        )
+    };
+    let r = run(&inputs).unwrap();
+    assert_eq!(r.numerator.plan.output_entries, 10000000);
+    let m = materialize_modular_rational_network(
+        &r,
+        Limits {
+            max_entries: 4,
+            max_bytes: 64000,
+            ..Limits::default()
+        },
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(m.entries, sr(&[(7, 7, 1), (9999999, -42, 5)]));
+    let unsorted = sr(&[(9, 1, 3), (7, -2, 5)]);
+    let bad = [
+        LabeledExactTensor {
+            entries: ExactNetworkEntries::SparseRational(&unsorted),
+            ..inputs[0]
+        },
+        inputs[1],
+    ];
+    assert_eq!(
+        run(&bad).unwrap_err(),
+        E::Storage(Error::UnsortedCoordinate {
+            previous: 9,
+            current: 7
+        })
+    );
+    let duplicate = sr(&[(7, 1, 3), (7, -2, 5)]);
+    let bad = [
+        LabeledExactTensor {
+            entries: ExactNetworkEntries::SparseRational(&duplicate),
+            ..inputs[0]
+        },
+        inputs[1],
+    ];
+    assert_eq!(
+        run(&bad).unwrap_err(),
+        E::Storage(Error::DuplicateCoordinate(7))
+    );
+    let zero = sr(&[(7, 0, 1)]);
+    let bad = [
+        LabeledExactTensor {
+            entries: ExactNetworkEntries::SparseRational(&zero),
+            ..inputs[0]
+        },
+        inputs[1],
+    ];
+    assert_eq!(run(&bad).unwrap_err(), E::Storage(Error::ExplicitZero(7)));
+}
