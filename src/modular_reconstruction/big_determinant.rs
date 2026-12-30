@@ -1,0 +1,345 @@
+//! Exact arbitrary-precision integer determinants via bounded modular CRT.
+use super::{ModularReconstruction, ReconstructionError};
+use crate::{
+    bigint::{BigInt, BigIntBudget, BigIntError},
+    explicit::{Error as TensorError, ExecutionBudget, Limits, PrimeField},
+};
+use std::{cmp::Ordering, error, fmt};
+
+/// Cumulative limits for signed BigInt determinant reconstruction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModularIntegerDeterminantLimits {
+    pub max_primes: usize,
+    pub execution: Limits,
+}
+impl Default for ModularIntegerDeterminantLimits {
+    fn default() -> Self {
+        Self {
+            max_primes: 32,
+            execution: Limits::default(),
+        }
+    }
+}
+
+/// Exact signed determinant and reproducible bound/field witness. Unlike
+/// nonsingular square solving, prime reductions of determinant zero are
+/// valid observations and are never skipped.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ModularIntegerDeterminant {
+    pub determinant: BigInt,
+    pub magnitude_bound: BigInt,
+    pub modulus_product: BigInt,
+    pub accepted_fields: Vec<PrimeField>,
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
+/// Failure to construct or independently verify a BigInt determinant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum ModularIntegerDeterminantError {
+    Storage(TensorError),
+    Arithmetic(BigIntError),
+    Reconstruction(ReconstructionError),
+    DuplicatePrime(u64),
+    TooManyPrimes { count: usize, limit: usize },
+    InsufficientModulus,
+    MagnitudeBoundMismatch,
+    ModulusProductMismatch,
+    DeterminantOutOfBound,
+    ResidueMismatch { modulus: u64 },
+}
+impl From<TensorError> for ModularIntegerDeterminantError {
+    fn from(e: TensorError) -> Self {
+        Self::Storage(e)
+    }
+}
+impl From<BigIntError> for ModularIntegerDeterminantError {
+    fn from(e: BigIntError) -> Self {
+        Self::Arithmetic(e)
+    }
+}
+impl From<ReconstructionError> for ModularIntegerDeterminantError {
+    fn from(e: ReconstructionError) -> Self {
+        Self::Reconstruction(e)
+    }
+}
+impl fmt::Display for ModularIntegerDeterminantError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Storage(e) => e.fmt(out),
+            Self::Arithmetic(e) => e.fmt(out),
+            Self::Reconstruction(e) => e.fmt(out),
+            other => write!(out, "modular integer determinant: {other:?}"),
+        }
+    }
+}
+impl error::Error for ModularIntegerDeterminantError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Storage(e) => Some(e),
+            Self::Arithmetic(e) => Some(e),
+            Self::Reconstruction(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+type Result<T> = std::result::Result<T, ModularIntegerDeterminantError>;
+
+/// Verify square positive shape, all input limbs, and detect a literal zero
+/// row/column without risking oversized norm sums elsewhere in the matrix.
+fn admit(
+    order: usize,
+    entries: &[BigInt],
+    execution: &mut ExecutionBudget,
+    integer: &BigIntBudget,
+) -> Result<bool> {
+    execution.order(2)?;
+    if order == 0 {
+        return Err(TensorError::ZeroExtent(0).into());
+    }
+    let count = order.checked_mul(order).ok_or(TensorError::ShapeOverflow)?;
+    execution.entries(count)?;
+    if count != entries.len() {
+        return Err(TensorError::EntryCountMismatch {
+            expected: count,
+            actual: entries.len(),
+        }
+        .into());
+    }
+    let mut row_seen = execution.reserve(order)?;
+    row_seen.resize(order, false);
+    let mut col_seen = execution.reserve(order)?;
+    col_seen.resize(order, false);
+    execution.work(order.checked_mul(2).ok_or(TensorError::ShapeOverflow)?)?;
+    execution.loop_work(count, 2)?;
+    for (i, v) in entries.iter().enumerate() {
+        if v.limb_len() > integer.limits().max_limbs {
+            return Err(BigIntError::LimbLimit.into());
+        }
+        if !v.is_zero() {
+            row_seen[i / order] = true;
+            col_seen[i % order] = true;
+        }
+    }
+    execution.loop_work(order, 2)?;
+    Ok(row_seen.contains(&false) || col_seen.contains(&false))
+}
+
+pub(super) fn validate_determinant_fields(
+    fields: &[PrimeField],
+    limit: usize,
+    execution: &mut ExecutionBudget,
+) -> Result<()> {
+    if fields.len() > limit {
+        return Err(ModularIntegerDeterminantError::TooManyPrimes {
+            count: fields.len(),
+            limit,
+        });
+    }
+    execution.entries(fields.len())?;
+    for (i, &f) in fields.iter().enumerate() {
+        execution.work(i + 1)?;
+        if fields[..i].contains(&f) {
+            return Err(ModularIntegerDeterminantError::DuplicatePrime(f.modulus()));
+        }
+    }
+    Ok(())
+}
+
+fn norm_product(
+    order: usize,
+    entries: &[BigInt],
+    columns: bool,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<BigInt> {
+    let mut bound = BigInt::from_u64(1, integer)?;
+    for i in 0..order {
+        execution.work(order)?;
+        let mut sum = BigInt::zero();
+        for j in 0..order {
+            let v = &entries[if columns {
+                j * order + i
+            } else {
+                i * order + j
+            }];
+            sum = sum.checked_add(&v.checked_clone(integer)?.into_abs(), integer)?;
+        }
+        bound = bound.checked_mul(&sum, integer)?;
+    }
+    Ok(bound)
+}
+fn magnitude_bound(
+    order: usize,
+    entries: &[BigInt],
+    zero: bool,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<BigInt> {
+    if zero {
+        return Ok(BigInt::zero());
+    }
+    // Hadamard row and column norm bounds; Euclidean norms are dominated
+    // by their L1 norms. Take the smaller exact product.
+    let rows = match norm_product(order, entries, false, execution, integer) {
+        Ok(x) => Some(x),
+        Err(ModularIntegerDeterminantError::Arithmetic(BigIntError::LimbLimit)) => None,
+        Err(e) => return Err(e),
+    };
+    let cols = norm_product(order, entries, true, execution, integer);
+    match (rows, cols) {
+        (Some(a), Ok(b)) => Ok(if a.checked_cmp(&b, integer)? == Ordering::Greater {
+            b
+        } else {
+            a
+        }),
+        (Some(a), Err(ModularIntegerDeterminantError::Arithmetic(BigIntError::LimbLimit))) => Ok(a),
+        (None, Ok(b)) => Ok(b),
+        (_, Err(e)) => Err(e),
+    }
+}
+
+// One exact forward elimination with swap parity and unnormalized pivots.
+// A field with no pivot proves determinant residue zero, even when the
+// integer matrix is nonsingular.
+fn residue(
+    order: usize,
+    entries: &[BigInt],
+    field: PrimeField,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<u64> {
+    execution.work(entries.len())?;
+    let mut cells = execution.reserve(entries.len())?;
+    for v in entries {
+        cells.push(v.mod_u64(field.modulus(), integer)?);
+    }
+    let mut det = 1u64;
+    for col in 0..order {
+        let mut pivot = col;
+        while pivot < order {
+            execution.work(1)?;
+            if cells[pivot * order + col] != 0 {
+                break;
+            }
+            pivot += 1;
+        }
+        if pivot == order {
+            return Ok(0);
+        }
+        if pivot != col {
+            execution.work(order - col + 1)?;
+            for j in col..order {
+                cells.swap(pivot * order + j, col * order + j);
+            }
+            det = field.subtract(0, det);
+        }
+        let d = cells[col * order + col];
+        execution.work(129)?;
+        det = field.multiply(det, d);
+        let inv = field.inverse(d).map_err(ReconstructionError::Field)?;
+        for row in col + 1..order {
+            execution.work(1)?;
+            let raw = cells[row * order + col];
+            if raw == 0 {
+                continue;
+            }
+            execution.work(1)?;
+            let factor = field.multiply(raw, inv);
+            cells[row * order + col] = 0;
+            execution.loop_work(order - col - 1, 2)?;
+            for j in col + 1..order {
+                cells[row * order + j] = field.subtract(
+                    cells[row * order + j],
+                    field.multiply(factor, cells[col * order + j]),
+                );
+            }
+        }
+    }
+    Ok(det)
+}
+
+fn sufficient_prefix(
+    fields: &[PrimeField],
+    bound: &BigInt,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<(usize, BigInt)> {
+    let threshold = bound.checked_mul_u64(2, integer)?;
+    let mut product = BigInt::from_u64(1, integer)?;
+    if product.checked_cmp(&threshold, integer)? == Ordering::Greater {
+        return Ok((0, product));
+    }
+    for (i, field) in fields.iter().enumerate() {
+        execution.work(1)?;
+        product = product.checked_mul_u64(field.modulus(), integer)?;
+        if product.checked_cmp(&threshold, integer)? == Ordering::Greater {
+            return Ok((i + 1, product));
+        }
+    }
+    Err(ModularIntegerDeterminantError::InsufficientModulus)
+}
+
+/// Compute the exact signed determinant of a positive-order square BigInt
+/// matrix. Use the smaller of the exact row/column L1 Hadamard products,
+/// then evaluate a strict sufficient supplied prime prefix. Every field
+/// residue, including zero, is valid. A zero row/column proves determinant
+/// zero without primes. All supplied fields and coefficients are admitted
+/// and all work uses cumulative bounded execution and integer budgets.
+pub fn determinant_modular_integer_matrix(
+    order: usize,
+    entries: &[BigInt],
+    fields: &[PrimeField],
+    limits: ModularIntegerDeterminantLimits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularIntegerDeterminant> {
+    let mut execution = ExecutionBudget::new(limits.execution);
+    determinant_with_budget(
+        order,
+        entries,
+        fields,
+        limits.max_primes,
+        &mut execution,
+        integer,
+    )
+}
+pub(super) fn determinant_with_budget(
+    order: usize,
+    entries: &[BigInt],
+    fields: &[PrimeField],
+    max_primes: usize,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<ModularIntegerDeterminant> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let (eb, ew) = execution.usage();
+    let zero = admit(order, entries, execution, integer)?;
+    validate_determinant_fields(fields, max_primes, execution)?;
+    let bound = magnitude_bound(order, entries, zero, execution, integer)?;
+    let (passes, product) = sufficient_prefix(fields, &bound, execution, integer)?;
+    let mut crt = ModularReconstruction::new(passes, integer)?;
+    for &f in &fields[..passes] {
+        let value = residue(order, entries, f, execution, integer)?;
+        crt.add_prime(f, value, integer)?;
+    }
+    if *crt.modulus_product() != product {
+        return Err(ModularIntegerDeterminantError::ModulusProductMismatch);
+    }
+    let det = crt.reconstruct_signed(&bound, integer)?;
+    let accepted_fields = execution.copy(&fields[..passes])?;
+    let (requested_bytes, execution_work) = execution.usage();
+    Ok(ModularIntegerDeterminant {
+        determinant: det,
+        magnitude_bound: bound,
+        modulus_product: product,
+        accepted_fields,
+        requested_bytes: requested_bytes - eb,
+        execution_work: execution_work - ew,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}

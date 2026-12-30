@@ -1,0 +1,85 @@
+use tensor_geometry::{
+    bigint::{BigInt, BigIntBudget, BigIntLimits},
+    explicit::PrimeField,
+    modular_reconstruction::{
+        ModularIntegerDeterminantError as E, ModularIntegerDeterminantLimits,
+        determinant_modular_integer_matrix,
+    },
+};
+fn budget() -> BigIntBudget {
+    BigIntBudget::new(BigIntLimits::default())
+}
+fn ints(v: &[i128]) -> Vec<BigInt> {
+    v.iter()
+        .map(|&x| BigInt::from_i128(x, &mut budget()).unwrap())
+        .collect()
+}
+fn fields(v: &[u64]) -> Vec<PrimeField> {
+    v.iter().map(|&p| PrimeField::new(p).unwrap()).collect()
+}
+#[test]
+fn signed_wide_bigint_determinant_and_zero_field_residues() {
+    let m = (1i128 << 120) - 1;
+    let a = ints(&[0, m, -m, 0]);
+    let p = fields(&[
+        3,
+        5,
+        7,
+        17,
+        101,
+        18446744073709551557,
+        18446744073709551533,
+        18446744073709551521,
+        18446744073709551437,
+    ]);
+    let r = determinant_modular_integer_matrix(
+        2,
+        &a,
+        &p,
+        ModularIntegerDeterminantLimits::default(),
+        &mut budget(),
+    )
+    .unwrap();
+    let square = BigInt::from_i128(m, &mut budget())
+        .unwrap()
+        .checked_mul(&BigInt::from_i128(m, &mut budget()).unwrap(), &mut budget())
+        .unwrap();
+    assert_eq!(r.determinant, square);
+    assert!(r.determinant.try_to_i128().is_none());
+    assert_eq!(r.accepted_fields[0], p[0]); // 3 divides 2^120-1, still useful
+    assert_eq!(r.determinant.mod_u64(3, &mut budget()).unwrap(), 0);
+    let a = ints(&[0, m, m, 0]);
+    let r = determinant_modular_integer_matrix(
+        2,
+        &a,
+        &p,
+        ModularIntegerDeterminantLimits::default(),
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(r.determinant, square.into_negated());
+}
+#[test]
+fn general_singular_determinant_requires_strict_modulus_but_literal_zero_does_not() {
+    let l = ModularIntegerDeterminantLimits::default();
+    let singular = ints(&[1, 2, 2, 4]); // no zero row/col; all residues zero.
+    assert_eq!(
+        determinant_modular_integer_matrix(2, &singular, &fields(&[7]), l, &mut budget())
+            .unwrap_err(),
+        E::InsufficientModulus
+    );
+    let r = determinant_modular_integer_matrix(2, &singular, &fields(&[7, 11]), l, &mut budget())
+        .unwrap();
+    assert!(r.determinant.is_zero());
+    assert_eq!(r.accepted_fields.len(), 2);
+    let zero_col = ints(&[1, 0, 2, 0]);
+    let r = determinant_modular_integer_matrix(2, &zero_col, &[], l, &mut budget()).unwrap();
+    assert!(r.determinant.is_zero());
+    assert!(r.magnitude_bound.is_zero());
+    assert!(r.accepted_fields.is_empty());
+    assert_eq!(
+        determinant_modular_integer_matrix(2, &zero_col, &fields(&[5, 5]), l, &mut budget())
+            .unwrap_err(),
+        E::DuplicatePrime(5)
+    );
+}

@@ -6,6 +6,7 @@ use crate::bigint::{BigInt, BigIntBudget, BigIntError};
 use crate::explicit::{PrimeField, PrimeFieldError};
 
 mod batch;
+mod big_determinant;
 mod determinant;
 mod rational_rectangular;
 mod rectangular_solve;
@@ -14,6 +15,10 @@ pub use crate::rational_scale::RationalScaleError;
 pub use batch::{
     BatchMagnitudeBounds, BatchReconstructionError, ModularBatchReconstruction,
     PrimeBatchCongruence,
+};
+pub use big_determinant::{
+    ModularIntegerDeterminant, ModularIntegerDeterminantError, ModularIntegerDeterminantLimits,
+    determinant_modular_integer_matrix,
 };
 pub use determinant::{
     DeterminantReconstruction, DeterminantReconstructionError, DeterminantReconstructionLimits,
