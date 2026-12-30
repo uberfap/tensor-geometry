@@ -158,6 +158,69 @@ pub(super) fn validate_determinant_fields(
     Ok(())
 }
 
+// A determinant term needs a perfect matching of nonzero entries.
+// Iterative augmenting paths keep stack use independent of matrix order.
+// A failed search is an exact structural-singularity proof, not a
+// numerical rank heuristic. The successful result maps row to column.
+fn support_matching(
+    order: usize,
+    entries: &[BigInt],
+    execution: &mut ExecutionBudget,
+) -> Result<Option<Vec<usize>>> {
+    const UNMATCHED: usize = usize::MAX;
+    let mut row_match = execution.reserve(order)?;
+    let mut col_match = execution.reserve(order)?;
+    let mut parent = execution.reserve(order)?;
+    let mut queue = execution.reserve(order)?;
+    execution.loop_work(order, 2)?;
+    row_match.resize(order, UNMATCHED);
+    col_match.resize(order, UNMATCHED);
+    for seed in 0..order {
+        execution.work(order)?;
+        parent.clear();
+        parent.resize(order, UNMATCHED);
+        queue.clear();
+        queue.push(seed);
+        let mut tail = 0;
+        let mut finish = None;
+        while tail < queue.len() {
+            let row = queue[tail];
+            tail += 1;
+            execution.work(order)?;
+            for col in 0..order {
+                if parent[col] != UNMATCHED || entries[row * order + col].is_zero() {
+                    continue;
+                }
+                parent[col] = row;
+                if col_match[col] == UNMATCHED {
+                    finish = Some(col);
+                    break;
+                }
+                queue.push(col_match[col]);
+            }
+            if finish.is_some() {
+                break;
+            }
+        }
+        let Some(mut col) = finish else {
+            return Ok(None);
+        };
+        // Each earlier matched column leads to its search predecessor.
+        loop {
+            execution.work(1)?;
+            let row = parent[col];
+            let old = row_match[row];
+            row_match[row] = col;
+            col_match[col] = row;
+            if old == UNMATCHED {
+                break;
+            }
+            col = old;
+        }
+    }
+    Ok(Some(row_match))
+}
+
 fn norm_product(
     order: usize,
     entries: &[BigInt],
@@ -188,7 +251,7 @@ fn magnitude_bound(
     execution: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
 ) -> Result<BigInt> {
-    if zero {
+    if zero || support_matching(order, entries, execution)?.is_none() {
         return Ok(BigInt::zero());
     }
     // Hadamard row and column norm bounds; Euclidean norms are dominated
@@ -296,7 +359,8 @@ fn sufficient_prefix(
 /// matrix. Use the smaller of the exact row/column L1 Hadamard products,
 /// then evaluate a strict sufficient supplied prime prefix. Every field
 /// residue, including zero, is valid. A zero row/column proves determinant
-/// zero without primes. All supplied fields and coefficients are admitted
+/// zero without primes; so does a support graph with no perfect matching.
+/// All supplied fields and coefficients are admitted
 /// and all work uses cumulative bounded execution and integer budgets.
 pub fn determinant_modular_integer_matrix(
     order: usize,

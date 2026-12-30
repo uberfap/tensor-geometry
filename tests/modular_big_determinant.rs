@@ -122,3 +122,27 @@ fn determinant_verifier_replays_signed_residues_and_rejects_forged_evidence() {
         verify_modular_integer_determinant(2, &ints(&[1, 1, 2, 1]), &r, l, &mut budget()).is_err()
     );
 }
+
+#[test]
+fn structural_matching_proves_zero_without_prime_evaluations() {
+    use tensor_geometry::modular_reconstruction::verify_modular_integer_determinant;
+    let l = ModularIntegerDeterminantLimits::default();
+    let a = ints(&[1, 0, 0, 2, 0, 0, 3, 4, 5]);
+    // Every row/column contains nonzeros, but the first two rows compete
+    // for the same column, hence every determinant term is zero.
+    let r = determinant_modular_integer_matrix(3, &a, &[], l, &mut budget()).unwrap();
+    assert!(r.determinant.is_zero() && r.magnitude_bound.is_zero());
+    assert!(r.accepted_fields.is_empty());
+    verify_modular_integer_determinant(3, &a, &r, l, &mut budget()).unwrap();
+    // Greedy assignment row0->col0 fails, but augmentation succeeds:
+    // row1->col0, row0->col1, row2->col2; permutation is odd.
+    let a = ints(&[1, 2, 0, 3, 0, 0, 4, 5, 6]);
+    assert_eq!(
+        determinant_modular_integer_matrix(3, &a, &[], l, &mut budget()).unwrap_err(),
+        E::InsufficientModulus
+    );
+    let r =
+        determinant_modular_integer_matrix(3, &a, &fields(&[101, 103]), l, &mut budget()).unwrap();
+    assert_eq!(r.determinant.try_to_i128(), Some(-36));
+    verify_modular_integer_determinant(3, &a, &r, l, &mut budget()).unwrap();
+}
