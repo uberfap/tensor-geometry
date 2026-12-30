@@ -8,6 +8,7 @@ use std::{error, fmt};
 use crate::{
     big_rational::BigRational,
     bigint::{BigInt, BigIntBudget, BigIntError},
+    rational_scale::{RationalScaleError, clear_rational, rational_lcm},
 };
 
 use super::{
@@ -74,6 +75,16 @@ impl From<Error> for DenominatorClearedError {
 impl From<BigIntError> for DenominatorClearedError {
     fn from(error: BigIntError) -> Self {
         Self::Arithmetic(error)
+    }
+}
+impl From<RationalScaleError> for DenominatorClearedError {
+    fn from(error: RationalScaleError) -> Self {
+        match error {
+            RationalScaleError::Arithmetic(e) => Self::Arithmetic(e),
+            RationalScaleError::NonpositiveScale | RationalScaleError::NonExactDivision => {
+                Self::NonExactDivision
+            }
+        }
     }
 }
 impl From<FractionFreeError> for DenominatorClearedError {
@@ -177,17 +188,9 @@ fn run(
     let mut integers = execution.reserve(count)?;
     let mut row_scales = execution.reserve(rows)?;
     for row in entries.chunks_exact(columns) {
-        let mut scale = BigInt::from_u64(1, arithmetic)?;
+        let scale = rational_lcm(row.iter(), arithmetic)?;
         for value in row {
-            let d = value.denominator();
-            if d.try_to_u64() != Some(1) {
-                let g = scale.checked_gcd(d, arithmetic)?;
-                scale = quotient(&scale, &g, arithmetic)?.checked_mul(d, arithmetic)?;
-            }
-        }
-        for value in row {
-            let factor = quotient(&scale, value.denominator(), arithmetic)?;
-            integers.push(value.numerator().checked_mul(&factor, arithmetic)?);
+            integers.push(clear_rational(value, &scale, arithmetic)?);
         }
         row_scales.push(scale);
     }
