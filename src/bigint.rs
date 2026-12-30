@@ -347,6 +347,17 @@ impl BigInt {
         Ok(compare_magnitudes(&self.limbs, &rhs.limbs))
     }
 
+    /// Internal allocation-free comparison of absolute values under the
+    /// same operand and work budgets as signed comparison.
+    pub(crate) fn checked_cmp_abs(
+        &self,
+        rhs: &Self,
+        budget: &mut BigIntBudget,
+    ) -> Result<Ordering, BigIntError> {
+        self.check_both(rhs, budget)?;
+        self.compare_magnitude_checked(rhs, budget)
+    }
+
     /// Budgeted comparison, including the worst-case scan of equal-length magnitudes.
     pub fn checked_cmp(
         &self,

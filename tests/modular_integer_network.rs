@@ -320,3 +320,74 @@ fn zero_shortcut_cannot_bypass_intermediate_order_admission() {
         .is_ok()
     );
 }
+
+#[test]
+fn oriented_envelope_bound_avoids_excess_primes_for_dense_outputs() {
+    // All four summed coordinates contribute 1. The old factor-L1 bound
+    // was 16*16=256, while the oriented envelope is exact at 4.
+    let a = ints(&[1; 16]);
+    let b = ints(&[-1; 16]);
+    let input = [
+        LabeledIntegerTensor {
+            labels: &[9, 3],
+            extents: &[4, 4],
+            entries: &a,
+        },
+        LabeledIntegerTensor {
+            labels: &[3, 1],
+            extents: &[4, 4],
+            entries: &b,
+        },
+    ];
+    let indices = [index(1, 4), index(3, 4), index(9, 4)];
+    let field = [PrimeField::new(11).unwrap()];
+    let l = ModularIntegerNetworkLimits::default();
+    let r = execute_modular_integer_dense_network(
+        &indices,
+        &input,
+        DenseNetworkOrder::Greedy,
+        &field,
+        l,
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(r.magnitude_bound.try_to_u64(), Some(4));
+    assert_eq!(r.accepted_fields, field);
+    assert_eq!(r.entries, ints(&[-4; 16]));
+    tensor_geometry::network_execute::verify_modular_integer_dense_network(
+        &indices,
+        &input,
+        &r,
+        l,
+        &mut budget(),
+    )
+    .unwrap();
+    // In a disconnected network no labels are summed: the bound is just
+    // the product of factor maxima, not the product of their L1 norms.
+    let a = ints(&[-1, 3]);
+    let b = ints(&[-2, 5, 4]);
+    let input = [
+        LabeledIntegerTensor {
+            labels: &[9],
+            extents: &[2],
+            entries: &a,
+        },
+        LabeledIntegerTensor {
+            labels: &[3],
+            extents: &[3],
+            entries: &b,
+        },
+    ];
+    let indices = [index(3, 3), index(9, 2)];
+    let r = execute_modular_integer_dense_network(
+        &indices,
+        &input,
+        DenseNetworkOrder::Greedy,
+        &fields(),
+        l,
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(r.magnitude_bound.try_to_u64(), Some(15));
+    assert_eq!(r.entries, ints(&[2, -6, -5, 15, -4, 12]));
+}

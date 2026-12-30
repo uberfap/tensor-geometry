@@ -318,11 +318,14 @@ fn admit_intermediate_orders(
     Ok(())
 }
 
-// For fixed open coordinates, each summand is a product of one entry
-// from each input. Distinct assignments of the summed labels give distinct
-// tuples of input entries because every declared label occurs in an input.
-// Thus the absolute sum over those tuples is bounded by the product of L1
-// norms over *all* entry tuples. This bound is valid for any pairwise plan.
+// Assign each summed label to exactly one of its two incident factors.
+// For each assignment u of a factor's owned labels, let E_i(u) be the
+// maximum absolute entry over all other labels (including open labels).
+// For fixed open coordinates, |term| <= product_i E_i(u_i). These u_i
+// partition the full set of summed-label assignments, so summing the
+// product factors exactly: |output| <= product_i sum_{u_i} E_i(u_i).
+// Each factor bound <= its full L1 norm and <= owned_volume * max_entry.
+// Taking the minimum of the two opposite orientations is still valid.
 fn compute_bound(
     prepared: &Prepared,
     inputs: &[LabeledIntegerTensor<'_>],
@@ -332,12 +335,110 @@ fn compute_bound(
     if prepared.zero_factor {
         return Ok(BigInt::zero());
     }
+    let count = inputs.iter().try_fold(0usize, |s, input| {
+        s.checked_add(input.labels.len())
+            .ok_or(TensorError::ShapeOverflow)
+    })?;
+    budget.work(count)?;
+    let mut occurrences = budget.reserve(count)?;
+    for (i, input) in inputs.iter().enumerate() {
+        occurrences.extend(input.labels.iter().map(|&label| (label, i)));
+    }
+    budget.sort_work(count)?;
+    occurrences.sort_unstable();
+    let first = oriented_bound(inputs, &occurrences, false, budget, integer);
+    // A nonnegative product that exceeds the limb cap cannot be smaller
+    // than another successfully represented product. Only this specific
+    // mathematical size failure can be superseded, not a byte/work failure.
+    let first = match first {
+        Ok(v) => Some(v),
+        Err(ModularIntegerNetworkError::Arithmetic(BigIntError::LimbLimit)) => None,
+        Err(e) => return Err(e),
+    };
+    let second = oriented_bound(inputs, &occurrences, true, budget, integer);
+    match (first, second) {
+        (Some(a), Ok(b)) => {
+            if a.checked_cmp(&b, integer)? == Ordering::Greater {
+                Ok(b)
+            } else {
+                Ok(a)
+            }
+        }
+        (Some(a), Err(ModularIntegerNetworkError::Arithmetic(BigIntError::LimbLimit))) => Ok(a),
+        (None, Ok(b)) => Ok(b),
+        (_, Err(e)) => Err(e),
+    }
+}
+
+fn oriented_bound(
+    inputs: &[LabeledIntegerTensor<'_>],
+    occurrences: &[(usize, usize)],
+    reverse: bool,
+    budget: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<BigInt> {
     let mut bound = BigInt::from_u64(1, integer)?;
-    for input in inputs {
-        budget.work(input.entries.len())?;
+    let lookup = ((usize::BITS - occurrences.len().leading_zeros()) as usize).saturating_add(1);
+    for (i, input) in inputs.iter().enumerate() {
+        budget.loop_work(input.labels.len(), lookup.saturating_mul(2))?;
+        let mut owned = budget.reserve(input.labels.len())?;
+        let mut groups = 1usize;
+        for (&label, &extent) in input.labels.iter().zip(input.extents) {
+            let begin = occurrences.partition_point(|&(l, _)| l < label);
+            let end = occurrences.partition_point(|&(l, _)| l <= label);
+            // Topology has already been checked; each label occurs once or
+            // exactly twice, in different input factors.
+            let assigned =
+                end - begin == 2 && occurrences[if reverse { end - 1 } else { begin }].1 == i;
+            owned.push(assigned);
+            if assigned {
+                groups = groups
+                    .checked_mul(extent)
+                    .ok_or(TensorError::ShapeOverflow)?;
+            }
+        }
+        budget.entries(groups)?;
         let mut sum = BigInt::zero();
-        for value in input.entries {
-            sum = sum.checked_add(&value.checked_clone(integer)?.into_abs(), integer)?;
+        if groups == input.entries.len() {
+            // Every group has one entry, so the exact bound is its L1 norm.
+            budget.work(input.entries.len())?;
+            for value in input.entries {
+                sum = sum.checked_add(&value.checked_clone(integer)?.into_abs(), integer)?;
+            }
+        } else {
+            // Store only references to trusted input maxima, not cloned
+            // integers. Each row-major position maps to one dense group.
+            let mut maxima: Vec<Option<&BigInt>> = budget.reserve(groups)?;
+            budget.work(groups)?;
+            maxima.resize(groups, None);
+            budget.loop_work(input.entries.len(), input.extents.len().saturating_add(1))?;
+            for (offset, value) in input.entries.iter().enumerate() {
+                let mut remaining = offset;
+                let mut stride = 1usize;
+                let mut group = 0usize;
+                for (&extent, &is_owned) in input.extents.iter().zip(&owned).rev() {
+                    let digit = remaining % extent;
+                    remaining /= extent;
+                    if is_owned {
+                        // Each partial product and coordinate is bounded by
+                        // the checked group count <= checked input volume.
+                        group += digit * stride;
+                        stride *= extent;
+                    }
+                }
+                let slot = &mut maxima[group];
+                if match slot {
+                    Some(old) => value.checked_cmp_abs(old, integer)? == Ordering::Greater,
+                    None => true,
+                } {
+                    *slot = Some(value);
+                }
+            }
+            budget.work(groups)?;
+            for value in maxima {
+                let value = value.ok_or(ModularIntegerNetworkError::PlanMismatch)?;
+                sum = sum.checked_add(&value.checked_clone(integer)?.into_abs(), integer)?;
+            }
         }
         bound = bound.checked_mul(&sum, integer)?;
     }
@@ -440,8 +541,9 @@ fn evaluate(
 
 /// Reconstruct the exact dense signed integer network. The topology,
 // physical extents, schedule, input limbs, and all supplied fields are
-/// checked before prime evaluation. A computable product of entry L1
-/// norms gives a certified common magnitude bound; the shortest supplied
+/// checked before prime evaluation. A computable product of oriented sums
+/// of absolute-entry slice maxima gives a certified common magnitude
+/// bound no larger than the product of entry L1 norms; the shortest supplied
 /// prime prefix whose product exceeds twice this bound is used.
 /// A proved zero factor needs no fields, but all inputs remain validated.
 ///
