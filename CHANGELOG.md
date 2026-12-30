@@ -1,14 +1,23 @@
 # Changelog
 
-## 0.15.0-rc.1 — 2026-12-30
+## 0.15.0 — 2026-12-30
 
-Integrated release candidate combining the nine engineering increments
-already on main `7e6c5210262a71ad2abc6225c622ee22f7425a22`
+Stable promotion of the source-identical integrated review candidate
+[PR #298](https://github.com/uberfap/tensor-geometry/pull/298),
+`08a5366a5b78515edc5a511b4dc77897bb23b788`. The candidate passed
+[exact Linux and Windows CI](https://github.com/uberfap/tensor-geometry/actions/runs/52696299160),
+1,392 local stable debug/release tests and doctests, 83 optimized Rust
+1.85 targeted tests, full payload verification and independent fresh
+consumer checks. Only version and release documentation change in
+this stable promotion; no Rust source, tests, examples, or workflow
+changes. The review candidate was not published as a prerelease.
+
+Combines the nine engineering increments already on main
+`7e6c5210262a71ad2abc6225c622ee22f7425a22`
 (PRs #265, #267, #269, #271, #273, #274, #276, #278, #280) with
-review drafts #284, #287, #288, #290, #292, #295 and #297, superseding
-the earlier candidate-only scope of #282. Rust 1.85 support, zero
-production dependencies and no unsafe Rust remain unchanged.
-The new crate version is a candidate target, not a publication claim.
+review drafts #284, #287, #288, #290, #292, #295 and #297, preserving
+their source ancestry. Rust 1.85 support, zero production dependencies
+and no unsafe Rust remain unchanged.
 
 ### Added
 
@@ -131,8 +140,9 @@ The new crate version is a candidate target, not a publication claim.
   realizability. Sparse shape-bounded planning is greedy and may exhaust
   its cap even when another schedule is possible.
 
-0.14.0 remains the verified stable release until a stable promotion
-passes its own trusted publication, archive and clean-install gates.
+Publication of 0.15.0 requires its own trusted registry, archive and
+clean-install verification on Linux and Windows. Version 0.14.0 is the
+previous verified stable release.
 
 ## 0.14.0 — 2026-12-23
 

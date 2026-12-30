@@ -110,15 +110,19 @@ official crate archive SHA-256 is
 All 266 source/test/example paths are byte-identical across the two
 released archives; [release issue #260](https://github.com/uberfap/tensor-geometry/issues/260)
 is complete. Fraction-free integer elimination was not included in 0.14.0
-and is covered by the next candidate.
+and is included in 0.15.0.
 
-## 0.15.0 release candidate: certified CRT, exact elimination and metric certificates
+## 0.15.0: certified CRT, exact elimination and metric certificates
 
-Candidate scope integrates the nine main engineering increments at
+The stable promotion retains the exact Rust source, tests and runnable
+examples of [review candidate #298](https://github.com/uberfap/tensor-geometry/pull/298),
+`08a5366a5b78515edc5a511b4dc77897bb23b788`, which passed
+[Linux and Windows CI](https://github.com/uberfap/tensor-geometry/actions/runs/52696299160).
+The scope integrates the nine engineering increments already on main
 `7e6c5210262a71ad2abc6225c622ee22f7425a22` plus the reviewed modular
-research and provenance drafts listed below. Stable remains 0.14.0;
-candidate publication and stable promotion require separate authorization
-and the trusted registry checks.
+research and provenance drafts listed below. The stable version has its
+own trusted registry publication and clean-install gates; the review
+candidate was not published as a prerelease.
 
 | Feature | Implementation |
 | --- | --- |
@@ -206,7 +210,7 @@ independent verification and cancellable factored materialization.
 Support matching and SCC diagonal blocks certify structural singularity,
 reduce determinant precision and restrict clearing to relevant entries.
 See the [development guide](docs/modular-rational-pipelines.md). Remaining
-work includes review of the integrated candidate, automatic prime
+work includes automatic prime
 scheduling and broader sparse matrix elimination. The strategic square
 solver also includes tighter column-L1 caps and determinant-certified
 early multiply-back. Default dispatch is unchanged.

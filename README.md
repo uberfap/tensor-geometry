@@ -27,7 +27,7 @@ operations against the trusted input. Reuse those coefficients directly in
 rational tensor contraction. Existing fixed-width and prime-field APIs
 remain opt-in and unchanged; they never silently widen or switch fields.
 
-The 0.15.0-rc.1 candidate extends this foundation to opt-in certified CRT
+Version 0.15.0 extends this foundation to opt-in certified CRT
 workflows: batched integer output reconstruction, exact affine systems,
 mixed dense/sparse integer/rational tensor networks and signed integer
 or rational determinants. Compact scale and minor evidence can be checked
@@ -54,14 +54,15 @@ two-error bounds apply to independent shared-index hypergraph tensors.
 
 ## Install
 
-This source represents release candidate 0.15.0-rc.1. Install it only
-after its trusted registry publication has completed:
+Install the stable 0.15.0 release after its trusted registry publication
+has completed:
 
 ```sh
-cargo add tensor-geometry@=0.15.0-rc.1
+cargo add tensor-geometry@=0.15.0
 ```
 
-The previously verified stable version remains [0.14.0](https://crates.io/crates/tensor-geometry/0.14.0):
+If this exact version is not yet available, use the previously verified
+stable version [0.14.0](https://crates.io/crates/tensor-geometry/0.14.0):
 
 ```sh
 cargo add tensor-geometry@=0.14.0
@@ -71,9 +72,9 @@ Requires Rust **1.85** or later. No production dependencies or unsafe Rust.
 The Cargo package is `tensor-geometry` and the Rust import is `tensor_geometry`.
 Versions published under the old name remain in the [adelica release archive].
 
-## New in 0.15.0-rc.1: certified CRT, fraction-free elimination and exact geometry
+## New in 0.15.0: certified CRT, fraction-free elimination and exact geometry
 
-The candidate adds opt-in exact rank and square determinants on
+This release adds opt-in exact rank and square determinants on
 arbitrary-precision integer matrices, using checked Bareiss updates and
 replayable row pivots. A separate opt-in normalization extracts positive
 row and column contents with checked determinant reconstruction. It does
@@ -252,12 +253,12 @@ embedding claim is made.
 
 ### Shape-capped sparse plans and Laplacian-minor determinants
 
-The candidate also adds opt-in tighter private-axis sparse support bounds
+This release also adds opt-in tighter private-axis sparse support bounds
 with maximum single-tensor ambient volume, and dense or sparse
 Laplacian-minor validation for a tighter diagonal-product determinant
 bound. The planner can report cap exhaustion even when a feasible
 schedule exists; no global optimization or automatic determinant
-dispatch change is claimed. See the candidate case studies below.
+dispatch change is claimed. See the reproducible case studies below.
 
 ## Introduced in 0.14.0: exact rational tensor and matrix workflows
 
@@ -1298,14 +1299,14 @@ see [Contributing] and the [issue tracker].
 To migrate an older adelica project, update the Cargo package name to
 `tensor-geometry` and Rust imports from `adelica::` to `tensor_geometry::`.
 
-## Candidate case studies (0.15.0-rc.1)
+## Case studies (0.15.0)
 
 The [reproducible integral homology and torsion application](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/homology-benchmark.md)
 combines the existing sparse contraction, Smith normal form, independent
 witness replay and prime-field ranks. It verifies five finite complexes,
 including torsion in a real projective plane and Klein bottle, against
 an independent standard-library oracle. Run
-`cargo run --locked --release --example simplicial_homology` from this candidate
+`cargo run --locked --release --example simplicial_homology` from this release
 source checkout; this example is not in the published 0.14.0 archive.
 
 The [lattice partition function benchmark](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/lattice-partition-benchmark.md)
@@ -1314,7 +1315,7 @@ existing sparse tensor networks, compares three contraction orders, and
 reconstructs a wider-than-i64 result from validated prime fields. An
 independent row-transfer oracle and direct wide-rational network confirm
 the count. Run `cargo run --locked --release --example lattice_partition`
-from this candidate checkout.
+from this release checkout.
 
 The [shape-capped sparse planning comparison](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/sparse-shape-planning.md)
 adds an opt-in tighter support bound and maximum single-tensor ambient
@@ -1323,7 +1324,7 @@ regression of the original support heuristic, but can still lose to
 dimension-first; a 5×6 case reports a greedy cap failure despite a feasible
 dimension schedule. It does not change default planning.
 Run `cargo run --locked --release --example lattice_partition -- --compare-shape-plans`
-from this candidate checkout.
+from this release checkout.
 
 The [exact code weight-enumerator case study](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/code-weight-enumerator.md)
 uses existing fixed-order linear-code trellises and sparse transfer
@@ -1332,7 +1333,7 @@ direct word enumeration. It reproduces a public `[29,9,13]` code without
 claiming a new bound, checks four MacWilliams dual pairs and verifies wide
 integer coefficients for a 25-block example. Run
 `cargo run --locked --release --example code_weight_enumerator`
-from this candidate checkout.
+from this release checkout.
 
 The [graph spanning-tree and critical-group application](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/graph-spanning-trees.md)
 adds an opt-in validated Laplacian-minor determinant bound. It derives
@@ -1341,7 +1342,7 @@ an external bound, reduces the number of modular evaluations on several
 graphs, and independently verifies spanning-tree counts, residues and
 small Smith factors. Run
 `cargo run --locked --release --example graph_spanning_trees`
-from this candidate checkout. Generic determinant reconstruction is unchanged.
+from this release checkout. Generic determinant reconstruction is unchanged.
 
 ## Mathematical references
 
