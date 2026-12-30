@@ -382,3 +382,201 @@ fn sparse_envelope_matches_dense_and_does_not_allocate_ambient_groups() {
     assert_eq!(r.magnitude_bound.try_to_u64(), Some(35));
     verify_modular_integer_sparse_network(&labels, &input, &r, l, &mut budget()).unwrap();
 }
+
+#[test]
+fn sparse_union_entry_cap_and_exact_cumulative_limits() {
+    use tensor_geometry::explicit::{Error, Resource};
+    use tensor_geometry::network_execute::{
+        ModularIntegerNetworkError as E, verify_modular_integer_sparse_network,
+    };
+    let a = entries(&[(1, 5), (100, 7), (999, 1)]);
+    let b = entries(&[(2, 11), (200, 13), (999, 1)]);
+    let input = [
+        LabeledSparseIntegerTensor {
+            labels: &[0],
+            extents: &[1000],
+            entries: &a,
+        },
+        LabeledSparseIntegerTensor {
+            labels: &[1],
+            extents: &[1000],
+            entries: &b,
+        },
+    ];
+    let labels = [
+        NetworkIndex {
+            label: 0,
+            cardinality: 1000,
+        },
+        NetworkIndex {
+            label: 1,
+            cardinality: 1000,
+        },
+    ];
+    let p = fields(&[5, 7, 11, 13]);
+    let l = ModularSparseIntegerNetworkLimits::default();
+    let il = BigIntLimits::default();
+    let run = |l, il| {
+        execute_modular_integer_sparse_network(
+            &labels,
+            &input,
+            SparseNetworkOrder::Greedy,
+            &p,
+            l,
+            &mut BigIntBudget::new(il),
+        )
+    };
+    let r = run(l, il).unwrap();
+    assert_eq!(r.entries.len(), 9);
+    assert_eq!(r.accepted_fields.len(), 3);
+    // Each observed field has only six stored outputs, but the union has
+    // nine. Refuse before the union's larger output buffer is allocated.
+    let low = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_entries: 6,
+                ..Limits::default()
+            },
+            ..SparseNetworkLimits::default()
+        },
+        ..l
+    };
+    assert_eq!(
+        run(low, il).unwrap_err(),
+        E::Storage(Error::LimitExceeded(Resource::Entries))
+    );
+
+    let exact = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_work: r.execution_work,
+                max_bytes: r.requested_bytes,
+                ..l.network.execution
+            },
+            ..l.network
+        },
+        ..l
+    };
+    let exact_i = BigIntLimits {
+        max_work: r.arithmetic_work,
+        max_bytes: r.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(run(exact, exact_i).unwrap(), r);
+    let work = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_work: r.execution_work - 1,
+                ..exact.network.execution
+            },
+            ..exact.network
+        },
+        ..exact
+    };
+    let bytes = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_bytes: r.requested_bytes - 1,
+                ..exact.network.execution
+            },
+            ..exact.network
+        },
+        ..exact
+    };
+    assert!(run(work, exact_i).is_err());
+    assert!(run(bytes, exact_i).is_err());
+    assert!(
+        run(
+            exact,
+            BigIntLimits {
+                max_work: r.arithmetic_work - 1,
+                ..exact_i
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            exact,
+            BigIntLimits {
+                max_bytes: r.arithmetic_requested_bytes - 1,
+                ..exact_i
+            }
+        )
+        .is_err()
+    );
+
+    let verify = |l, il| {
+        verify_modular_integer_sparse_network(&labels, &input, &r, l, &mut BigIntBudget::new(il))
+    };
+    let v = verify(l, il).unwrap();
+    let exact = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_work: v.execution_work,
+                max_bytes: v.requested_bytes,
+                ..l.network.execution
+            },
+            ..l.network
+        },
+        ..l
+    };
+    let exact_i = BigIntLimits {
+        max_work: v.arithmetic_work,
+        max_bytes: v.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(verify(exact, exact_i).unwrap(), v);
+    assert!(
+        verify(
+            ModularSparseIntegerNetworkLimits {
+                network: SparseNetworkLimits {
+                    execution: Limits {
+                        max_work: v.execution_work - 1,
+                        ..exact.network.execution
+                    },
+                    ..exact.network
+                },
+                ..exact
+            },
+            exact_i
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            ModularSparseIntegerNetworkLimits {
+                network: SparseNetworkLimits {
+                    execution: Limits {
+                        max_bytes: v.requested_bytes - 1,
+                        ..exact.network.execution
+                    },
+                    ..exact.network
+                },
+                ..exact
+            },
+            exact_i
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            exact,
+            BigIntLimits {
+                max_work: v.arithmetic_work - 1,
+                ..exact_i
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            exact,
+            BigIntLimits {
+                max_bytes: v.arithmetic_requested_bytes - 1,
+                ..exact_i
+            }
+        )
+        .is_err()
+    );
+}

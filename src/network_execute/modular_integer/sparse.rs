@@ -387,35 +387,48 @@ fn visit_union(left: &[usize], right: &[(usize, u64)], mut emit: impl FnMut(usiz
     }
 }
 fn merge_support(
-    left: &[usize],
+    left: Vec<usize>,
     right: &[(usize, u64)],
     budget: &mut ExecutionBudget,
 ) -> Result<Vec<usize>> {
+    budget.work(1)?;
+    if right.is_empty() {
+        return Ok(left);
+    }
     let work = left
         .len()
         .checked_add(right.len())
         .ok_or(TensorError::LimitExceeded(Resource::Work))?;
-    budget.loop_work(work, 2)?;
+    budget.work(work)?;
     let mut count = 0usize;
-    visit_union(left, right, |_| count += 1);
+    visit_union(&left, right, |_| count += 1);
     budget.entries(count)?;
+    // The existing support is already a subset of the union. Equal size
+    // means no new offsets, so keep its owned buffer instead of copying.
+    if count == left.len() {
+        return Ok(left);
+    }
+    budget.work(work)?;
     let mut out = budget.reserve(count)?;
-    visit_union(left, right, |v| out.push(v));
+    visit_union(&left, right, |v| out.push(v));
     Ok(out)
 }
 
-fn aligned_residues(
+fn align_into(
     support: &[usize],
     observed: &[(usize, u64)],
+    residues: &mut Vec<u64>,
     budget: &mut ExecutionBudget,
-) -> Result<Vec<u64>> {
+) -> Result<()> {
     budget.work(
         support
             .len()
             .checked_add(observed.len())
             .ok_or(TensorError::LimitExceeded(Resource::Work))?,
     )?;
-    let mut residues = budget.reserve(support.len())?;
+    // The caller allocated exactly this support width once. Each complete
+    // observation is copied and retained by the atomic batch insertion.
+    residues.clear();
     let mut j = 0;
     for &offset in support {
         if let Some(&(at, value)) = observed.get(j) {
@@ -433,7 +446,7 @@ fn aligned_residues(
     if j != observed.len() {
         return Err(ModularIntegerNetworkError::PlanMismatch);
     }
-    Ok(residues)
+    Ok(())
 }
 
 /// Reconstruct a sparse integer tensor network without densifying any input,
@@ -471,7 +484,7 @@ pub fn execute_modular_integer_sparse_network(
         if output.shape().extents() != prepared.extents {
             return Err(ModularIntegerNetworkError::PlanMismatch);
         }
-        support = merge_support(&support, output.entries(), &mut budget)?;
+        support = merge_support(support, output.entries(), &mut budget)?;
         observed.push(output);
     }
     // Empty support means every output integer is zero: either a proved
@@ -480,8 +493,9 @@ pub fn execute_modular_integer_sparse_network(
     let mut entries = budget.reserve(support.len())?;
     if !support.is_empty() {
         let mut batch = ModularBatchReconstruction::new(support.len(), passes, integer)?;
+        let mut residues = budget.reserve(support.len())?;
         for output in observed {
-            let residues = aligned_residues(&support, output.entries(), &mut budget)?;
+            align_into(&support, output.entries(), &mut residues, &mut budget)?;
             batch.add_prime(output.field(), &residues, integer)?;
         }
         if *batch.modulus_product() != modulus_product {
