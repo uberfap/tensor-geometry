@@ -343,23 +343,33 @@ fn block_bound(
         (_, Err(e)) => Err(e),
     }
 }
-fn magnitude_bound(
+// The same support proof controls both the certified magnitude bound and
+// modular elimination. Only the diagonal blocks contribute. Matched
+// columns introduce one global permutation sign; simultaneous ordering
+// of rows and matched columns introduces no further sign.
+struct SupportPlan {
+    matching: Vec<usize>,
+    members: Vec<usize>,
+    ends: Vec<usize>,
+    odd: bool,
+}
+fn determinant_plan(
     order: usize,
     entries: &[BigInt],
     zero: bool,
     execution: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
-) -> Result<BigInt> {
+) -> Result<(BigInt, Option<SupportPlan>)> {
     if zero {
-        return Ok(BigInt::zero());
+        return Ok((BigInt::zero(), None));
     }
     let Some(matching) = support_matching(order, entries, execution)? else {
-        return Ok(BigInt::zero());
+        return Ok((BigInt::zero(), None));
     };
     let (members, ends) = support_components(order, entries, &matching, execution)?;
     let mut bound = BigInt::from_u64(1, integer)?;
     let mut start = 0;
-    for end in ends {
+    for &end in &ends {
         execution.work(1)?;
         let local = block_bound(
             order,
@@ -372,67 +382,138 @@ fn magnitude_bound(
         bound = bound.checked_mul(&local, integer)?;
         start = end;
     }
-    Ok(bound)
+    // A cycle of length d has parity d-1; no quadratic inversion scan.
+    let mut visited = execution.reserve(order)?;
+    execution.work(order)?;
+    visited.resize(order, false);
+    let mut odd = false;
+    for seed in 0..order {
+        execution.work(1)?;
+        if visited[seed] {
+            continue;
+        }
+        let mut i = seed;
+        odd = !odd;
+        while !visited[i] {
+            execution.work(1)?;
+            visited[i] = true;
+            odd = !odd;
+            i = matching[i];
+        }
+    }
+    Ok((
+        bound,
+        Some(SupportPlan {
+            matching,
+            members,
+            ends,
+            odd,
+        }),
+    ))
 }
 
 // One exact forward elimination with swap parity and unnormalized pivots.
 // A field with no pivot proves determinant residue zero, even when the
 // integer matrix is nonsingular.
-fn residue(
+fn block_residue(
     order: usize,
     entries: &[BigInt],
+    matching: &[usize],
+    members: &[usize],
     field: PrimeField,
     execution: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
 ) -> Result<u64> {
-    execution.work(entries.len())?;
-    let mut cells = execution.reserve(entries.len())?;
-    for v in entries {
-        cells.push(v.mod_u64(field.modulus(), integer)?);
+    if members.len() == 1 {
+        execution.work(1)?;
+        let i = members[0];
+        return Ok(entries[i * order + matching[i]].mod_u64(field.modulus(), integer)?);
+    }
+    let size = members.len();
+    let count = size.checked_mul(size).ok_or(TensorError::ShapeOverflow)?;
+    execution.work(count)?;
+    let mut cells = execution.reserve(count)?;
+    for &i in members {
+        for &j in members {
+            cells.push(entries[i * order + matching[j]].mod_u64(field.modulus(), integer)?);
+        }
     }
     let mut det = 1u64;
-    for col in 0..order {
+    for col in 0..size {
         let mut pivot = col;
-        while pivot < order {
+        while pivot < size {
             execution.work(1)?;
-            if cells[pivot * order + col] != 0 {
+            if cells[pivot * size + col] != 0 {
                 break;
             }
             pivot += 1;
         }
-        if pivot == order {
+        if pivot == size {
             return Ok(0);
         }
         if pivot != col {
-            execution.work(order - col + 1)?;
-            for j in col..order {
-                cells.swap(pivot * order + j, col * order + j);
+            execution.work(size - col + 1)?;
+            for j in col..size {
+                cells.swap(pivot * size + j, col * size + j);
             }
             det = field.subtract(0, det);
         }
-        let d = cells[col * order + col];
+        let d = cells[col * size + col];
         execution.work(129)?;
         det = field.multiply(det, d);
         let inv = field.inverse(d).map_err(ReconstructionError::Field)?;
-        for row in col + 1..order {
+        for row in col + 1..size {
             execution.work(1)?;
-            let raw = cells[row * order + col];
+            let raw = cells[row * size + col];
             if raw == 0 {
                 continue;
             }
             execution.work(1)?;
             let factor = field.multiply(raw, inv);
-            cells[row * order + col] = 0;
-            execution.loop_work(order - col - 1, 2)?;
-            for j in col + 1..order {
-                cells[row * order + j] = field.subtract(
-                    cells[row * order + j],
-                    field.multiply(factor, cells[col * order + j]),
+            cells[row * size + col] = 0;
+            execution.loop_work(size - col - 1, 2)?;
+            for j in col + 1..size {
+                cells[row * size + j] = field.subtract(
+                    cells[row * size + j],
+                    field.multiply(factor, cells[col * size + j]),
                 );
             }
         }
     }
     Ok(det)
+}
+
+fn residue(
+    order: usize,
+    entries: &[BigInt],
+    plan: Option<&SupportPlan>,
+    field: PrimeField,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<u64> {
+    let Some(plan) = plan else {
+        return Ok(0);
+    };
+    let mut result = if plan.odd { field.subtract(0, 1) } else { 1 };
+    let mut start = 0;
+    for &end in &plan.ends {
+        execution.work(1)?;
+        let block = block_residue(
+            order,
+            entries,
+            &plan.matching,
+            &plan.members[start..end],
+            field,
+            execution,
+            integer,
+        )?;
+        result = field.multiply(result, block);
+        if result == 0 {
+            break;
+        }
+        start = end;
+    }
+    Ok(result)
 }
 
 fn sufficient_prefix(
@@ -494,11 +575,11 @@ pub(super) fn determinant_with_budget(
     let (eb, ew) = execution.usage();
     let zero = admit(order, entries, execution, integer)?;
     validate_determinant_fields(fields, max_primes, execution)?;
-    let bound = magnitude_bound(order, entries, zero, execution, integer)?;
+    let (bound, plan) = determinant_plan(order, entries, zero, execution, integer)?;
     let (passes, product) = sufficient_prefix(fields, &bound, execution, integer)?;
     let mut crt = ModularReconstruction::new(passes, integer)?;
     for &f in &fields[..passes] {
-        let value = residue(order, entries, f, execution, integer)?;
+        let value = residue(order, entries, plan.as_ref(), f, execution, integer)?;
         crt.add_prime(f, value, integer)?;
     }
     if *crt.modulus_product() != product {
@@ -562,7 +643,7 @@ pub(super) fn verify_determinant_with_budget(
 ) -> Result<()> {
     let zero = admit(order, entries, execution, integer)?;
     validate_determinant_fields(&candidate.accepted_fields, max_primes, execution)?;
-    let bound = magnitude_bound(order, entries, zero, execution, integer)?;
+    let (bound, plan) = determinant_plan(order, entries, zero, execution, integer)?;
     if candidate.magnitude_bound.checked_cmp(&bound, integer)? == Ordering::Less {
         return Err(ModularIntegerDeterminantError::MagnitudeBoundMismatch);
     }
@@ -589,7 +670,7 @@ pub(super) fn verify_determinant_with_budget(
         return Err(ModularIntegerDeterminantError::InsufficientModulus);
     }
     for &f in &candidate.accepted_fields {
-        if residue(order, entries, f, execution, integer)?
+        if residue(order, entries, plan.as_ref(), f, execution, integer)?
             != candidate.determinant.mod_u64(f.modulus(), integer)?
         {
             return Err(ModularIntegerDeterminantError::ResidueMismatch {

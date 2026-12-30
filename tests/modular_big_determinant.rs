@@ -165,3 +165,38 @@ fn matched_support_blocks_ignore_off_diagonal_magnitudes() {
     assert_eq!(r.magnitude_bound.try_to_i128(), Some(60));
     assert_eq!(r.determinant.try_to_i128(), Some(-1));
 }
+
+#[test]
+fn triangular_support_block_work() {
+    let n = 64;
+    let a: Vec<_> = (0..n * n)
+        .map(|k| {
+            let i = k / n;
+            let j = k % n;
+            BigInt::from_i128(
+                if i == j {
+                    1
+                } else if i < j {
+                    (1i128 << 120) - 1
+                } else {
+                    0
+                },
+                &mut budget(),
+            )
+            .unwrap()
+        })
+        .collect();
+    let r = determinant_modular_integer_matrix(
+        n,
+        &a,
+        &fields(&[3]),
+        ModularIntegerDeterminantLimits::default(),
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(r.determinant.try_to_i128(), Some(1));
+    eprintln!(
+        "triangular n={n}: execution={} bytes={} arithmetic={} arith_bytes={}",
+        r.execution_work, r.requested_bytes, r.arithmetic_work, r.arithmetic_requested_bytes
+    );
+}
