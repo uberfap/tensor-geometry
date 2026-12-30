@@ -221,22 +221,89 @@ fn support_matching(
     Ok(Some(row_match))
 }
 
-fn norm_product(
+// Kosaraju on the directed matched-support graph: edge i->j exists
+// when A[i, matching[j]] != 0. Simultaneously ordering rows and matched
+// columns by the SCCs makes the transformed matrix block triangular.
+// The determinant magnitude is the product of diagonal-block magnitudes.
+// Store the partition as contiguous members and exclusive block ends;
+// never allocate a dense additional adjacency matrix or recurse.
+fn support_components(
     order: usize,
     entries: &[BigInt],
+    matching: &[usize],
+    execution: &mut ExecutionBudget,
+) -> Result<(Vec<usize>, Vec<usize>)> {
+    let mut seen = execution.reserve(order)?;
+    let mut stack = execution.reserve(order)?;
+    let mut finish = execution.reserve(order)?;
+    execution.work(order)?;
+    seen.resize(order, false);
+    for seed in 0..order {
+        execution.work(1)?;
+        if seen[seed] {
+            continue;
+        }
+        seen[seed] = true;
+        stack.push((seed, 0));
+        while let Some((row, next)) = stack.last_mut() {
+            execution.work(1)?;
+            if *next == order {
+                finish.push(*row);
+                stack.pop();
+                continue;
+            }
+            let col = *next;
+            *next += 1;
+            if !seen[col] && !entries[*row * order + matching[col]].is_zero() {
+                seen[col] = true;
+                stack.push((col, 0));
+            }
+        }
+    }
+    let mut members = execution.reserve(order)?;
+    let mut ends = execution.reserve(order)?;
+    execution.work(order)?;
+    seen.fill(false);
+    for &seed in finish.iter().rev() {
+        execution.work(1)?;
+        if seen[seed] {
+            continue;
+        }
+        seen[seed] = true;
+        stack.push((seed, 0));
+        while let Some((row, _)) = stack.pop() {
+            members.push(row);
+            execution.work(order)?;
+            for pred in 0..order {
+                if !seen[pred] && !entries[pred * order + matching[row]].is_zero() {
+                    seen[pred] = true;
+                    stack.push((pred, 0));
+                }
+            }
+        }
+        ends.push(members.len());
+    }
+    Ok((members, ends))
+}
+
+fn block_norm_product(
+    order: usize,
+    entries: &[BigInt],
+    matching: &[usize],
+    members: &[usize],
     columns: bool,
     execution: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
 ) -> Result<BigInt> {
     let mut bound = BigInt::from_u64(1, integer)?;
-    for i in 0..order {
-        execution.work(order)?;
+    for &i in members {
+        execution.work(members.len())?;
         let mut sum = BigInt::zero();
-        for j in 0..order {
+        for &j in members {
             let v = &entries[if columns {
-                j * order + i
+                j * order + matching[i]
             } else {
-                i * order + j
+                i * order + matching[j]
             }];
             sum = sum.checked_add(&v.checked_clone(integer)?.into_abs(), integer)?;
         }
@@ -244,24 +311,27 @@ fn norm_product(
     }
     Ok(bound)
 }
-fn magnitude_bound(
+fn block_bound(
     order: usize,
     entries: &[BigInt],
-    zero: bool,
+    matching: &[usize],
+    members: &[usize],
     execution: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
 ) -> Result<BigInt> {
-    if zero || support_matching(order, entries, execution)?.is_none() {
-        return Ok(BigInt::zero());
+    if members.len() == 1 {
+        let i = members[0];
+        return Ok(entries[i * order + matching[i]]
+            .checked_clone(integer)?
+            .into_abs());
     }
-    // Hadamard row and column norm bounds; Euclidean norms are dominated
-    // by their L1 norms. Take the smaller exact product.
-    let rows = match norm_product(order, entries, false, execution, integer) {
-        Ok(x) => Some(x),
-        Err(ModularIntegerDeterminantError::Arithmetic(BigIntError::LimbLimit)) => None,
-        Err(e) => return Err(e),
-    };
-    let cols = norm_product(order, entries, true, execution, integer);
+    let rows =
+        match block_norm_product(order, entries, matching, members, false, execution, integer) {
+            Ok(x) => Some(x),
+            Err(ModularIntegerDeterminantError::Arithmetic(BigIntError::LimbLimit)) => None,
+            Err(e) => return Err(e),
+        };
+    let cols = block_norm_product(order, entries, matching, members, true, execution, integer);
     match (rows, cols) {
         (Some(a), Ok(b)) => Ok(if a.checked_cmp(&b, integer)? == Ordering::Greater {
             b
@@ -272,6 +342,37 @@ fn magnitude_bound(
         (None, Ok(b)) => Ok(b),
         (_, Err(e)) => Err(e),
     }
+}
+fn magnitude_bound(
+    order: usize,
+    entries: &[BigInt],
+    zero: bool,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<BigInt> {
+    if zero {
+        return Ok(BigInt::zero());
+    }
+    let Some(matching) = support_matching(order, entries, execution)? else {
+        return Ok(BigInt::zero());
+    };
+    let (members, ends) = support_components(order, entries, &matching, execution)?;
+    let mut bound = BigInt::from_u64(1, integer)?;
+    let mut start = 0;
+    for end in ends {
+        execution.work(1)?;
+        let local = block_bound(
+            order,
+            entries,
+            &matching,
+            &members[start..end],
+            execution,
+            integer,
+        )?;
+        bound = bound.checked_mul(&local, integer)?;
+        start = end;
+    }
+    Ok(bound)
 }
 
 // One exact forward elimination with swap parity and unnormalized pivots.
@@ -356,8 +457,9 @@ fn sufficient_prefix(
 }
 
 /// Compute the exact signed determinant of a positive-order square BigInt
-/// matrix. Use the smaller of the exact row/column L1 Hadamard products,
-/// then evaluate a strict sufficient supplied prime prefix. Every field
+/// matrix. Use the product of diagonal support-SCC block bounds, taking
+/// the smaller row/column L1 Hadamard product within each block. Then
+/// evaluate a strict sufficient supplied prime prefix. Every field
 /// residue, including zero, is valid. A zero row/column proves determinant
 /// zero without primes; so does a support graph with no perfect matching.
 /// All supplied fields and coefficients are admitted

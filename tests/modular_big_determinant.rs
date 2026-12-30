@@ -146,3 +146,22 @@ fn structural_matching_proves_zero_without_prime_evaluations() {
     assert_eq!(r.determinant.try_to_i128(), Some(-36));
     verify_modular_integer_determinant(3, &a, &r, l, &mut budget()).unwrap();
 }
+
+#[test]
+fn matched_support_blocks_ignore_off_diagonal_magnitudes() {
+    use tensor_geometry::modular_reconstruction::verify_modular_integer_determinant;
+    let h = (1i128 << 120) - 1;
+    let a = ints(&[2, 1, h, h, 1, 1, h, h, 0, 0, 3, 2, 0, 0, 1, 1]);
+    let l = ModularIntegerDeterminantLimits::default();
+    let r = determinant_modular_integer_matrix(4, &a, &fields(&[131]), l, &mut budget()).unwrap();
+    // Two SCCs: rows 0,1 bound 6 and rows 2,3 bound 10; the huge
+    // off-diagonal entries enter no contributing determinant term.
+    assert_eq!(r.magnitude_bound.try_to_i128(), Some(60));
+    assert_eq!(r.determinant.try_to_i128(), Some(1));
+    verify_modular_integer_determinant(4, &a, &r, l, &mut budget()).unwrap();
+    // Arbitrary row/column ordering preserves the block bound.
+    let a = ints(&[h, 1, 2, h, 2, 0, 0, 3, h, 1, 1, h, 1, 0, 0, 1]);
+    let r = determinant_modular_integer_matrix(4, &a, &fields(&[131]), l, &mut budget()).unwrap();
+    assert_eq!(r.magnitude_bound.try_to_i128(), Some(60));
+    assert_eq!(r.determinant.try_to_i128(), Some(-1));
+}
