@@ -3,7 +3,8 @@
 mod sparse;
 pub use sparse::{
     LabeledSparseIntegerTensor, ModularSparseIntegerNetworkExecution,
-    ModularSparseIntegerNetworkLimits, execute_modular_integer_sparse_network,
+    ModularSparseIntegerNetworkLimits, ModularSparseIntegerNetworkVerification,
+    execute_modular_integer_sparse_network, verify_modular_integer_sparse_network,
 };
 
 use std::{borrow::Cow, cmp::Ordering, error, fmt};

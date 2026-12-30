@@ -20,8 +20,9 @@ pub use modular_integer::{
     LabeledIntegerTensor, LabeledSparseIntegerTensor, ModularIntegerNetworkError,
     ModularIntegerNetworkExecution, ModularIntegerNetworkLimits, ModularIntegerNetworkVerification,
     ModularSparseIntegerNetworkExecution, ModularSparseIntegerNetworkLimits,
-    execute_modular_integer_dense_network, execute_modular_integer_sparse_network,
-    verify_modular_integer_dense_network,
+    ModularSparseIntegerNetworkVerification, execute_modular_integer_dense_network,
+    execute_modular_integer_sparse_network, verify_modular_integer_dense_network,
+    verify_modular_integer_sparse_network,
 };
 pub use prime::{
     LabeledPrimeTensor, PrimeNetworkError, PrimeNetworkExecution, execute_prime_dense_network,

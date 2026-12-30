@@ -15,6 +15,7 @@ use crate::{
     },
     network_plan::{NetworkIndex, NetworkPlan, NetworkPlanError},
 };
+use std::cmp::Ordering;
 
 /// A borrowed sparse signed integer operand. Store strictly increasing flat
 /// row-major offsets only, with nonzero exact values. Implicit zeros do not
@@ -55,6 +56,16 @@ pub struct ModularSparseIntegerNetworkExecution {
     pub accepted_fields: Vec<PrimeField>,
     /// Actual matched stored-coefficient products across all prime joins,
     /// including those subsequently canceled in the field.
+    pub multiplied_pairs: u128,
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
+/// Resource accounting from independent sparse verification.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModularSparseIntegerNetworkVerification {
     pub multiplied_pairs: u128,
     pub execution_work: usize,
     pub requested_bytes: usize,
@@ -395,6 +406,139 @@ pub fn execute_modular_integer_sparse_network(
         magnitude_bound: bound,
         modulus_product,
         accepted_fields,
+        multiplied_pairs,
+        execution_work,
+        requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+// Compare the full sparse reduction of the proposed integer output with
+// the exact field result. A missing candidate coordinate can never be
+// masked by an unrelated explicit zero or a residue at a different offset.
+fn verify_reduction(
+    candidate: &[(usize, BigInt)],
+    observed: &[(usize, u64)],
+    p: u64,
+    budget: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<()> {
+    budget.work(
+        candidate
+            .len()
+            .checked_add(observed.len())
+            .ok_or(TensorError::LimitExceeded(Resource::Work))?,
+    )?;
+    let mut j = 0usize;
+    for (offset, value) in candidate {
+        let offset = *offset;
+        let residue = value.mod_u64(p, integer)?;
+        if let Some(at) = observed.get(j).map(|&(at, _)| at).filter(|&at| at < offset) {
+            return Err(ModularIntegerNetworkError::ResidueMismatch {
+                coordinate: at,
+                modulus: p,
+            });
+        }
+        if residue == 0 {
+            if observed.get(j).is_some_and(|&(at, _)| at == offset) {
+                return Err(ModularIntegerNetworkError::ResidueMismatch {
+                    coordinate: offset,
+                    modulus: p,
+                });
+            }
+        } else {
+            if observed.get(j) != Some(&(offset, residue)) {
+                return Err(ModularIntegerNetworkError::ResidueMismatch {
+                    coordinate: offset,
+                    modulus: p,
+                });
+            }
+            j += 1;
+        }
+    }
+    if let Some(&(at, _)) = observed.get(j) {
+        return Err(ModularIntegerNetworkError::ResidueMismatch {
+            coordinate: at,
+            modulus: p,
+        });
+    }
+    Ok(())
+}
+
+/// Verify a complete canonical sparse output against the trusted exact
+/// integer operands. Recompute the checked plan, magnitude bound and
+/// modulus product; require every stored entry to be nonzero and within
+/// bounds, with distinct sorted valid offsets. Independently contract
+/// the original network over every supplied certificate prime and compare
+/// *complete* sparse reductions, including absent entries. The strict
+/// modulus threshold proves omitted coordinates are truly zero. No CRT
+/// representatives, constructor observations or diagnostics are trusted.
+pub fn verify_modular_integer_sparse_network(
+    indices: &[NetworkIndex],
+    inputs: &[LabeledSparseIntegerTensor<'_>],
+    candidate: &ModularSparseIntegerNetworkExecution,
+    limits: ModularSparseIntegerNetworkLimits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularSparseIntegerNetworkVerification> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut budget = ExecutionBudget::new(limits.network.execution);
+    let prepared = prepare_sparse(
+        indices,
+        inputs,
+        SparseNetworkOrder::Plan(&candidate.plan),
+        limits,
+        &mut budget,
+        integer,
+    )?;
+    validate_fields(&candidate.accepted_fields, limits.max_primes, &mut budget)?;
+    if prepared.extents != candidate.output_extents {
+        return Err(ModularIntegerNetworkError::OutputShapeMismatch);
+    }
+    sparse_admission(&candidate.entries, prepared.volume, &mut budget, integer)?;
+    let bound = sparse_bound(&prepared, inputs, &mut budget, integer)?;
+    if bound.checked_cmp(&candidate.magnitude_bound, integer)? != Ordering::Equal {
+        return Err(ModularIntegerNetworkError::MagnitudeBoundMismatch);
+    }
+    let mut product = BigInt::from_u64(1, integer)?;
+    for &field in &candidate.accepted_fields {
+        budget.work(1)?;
+        product = product.checked_mul_u64(field.modulus(), integer)?;
+    }
+    if product.checked_cmp(&candidate.modulus_product, integer)? != Ordering::Equal {
+        return Err(ModularIntegerNetworkError::ModulusProductMismatch);
+    }
+    if product.checked_cmp(&bound.checked_mul_u64(2, integer)?, integer)? != Ordering::Greater {
+        return Err(ModularIntegerNetworkError::InsufficientModulus);
+    }
+    budget.work(candidate.entries.len())?;
+    for (offset, value) in &candidate.entries {
+        if value.checked_cmp_abs(&bound, integer)? == Ordering::Greater {
+            return Err(ModularIntegerNetworkError::CoordinateOutOfBound {
+                coordinate: *offset,
+            });
+        }
+    }
+    let mut multiplied_pairs = 0u128;
+    for &field in &candidate.accepted_fields {
+        let (output, products) = evaluate(inputs, &prepared, field, &mut budget, integer)?;
+        multiplied_pairs = multiplied_pairs
+            .checked_add(products)
+            .ok_or(TensorError::LimitExceeded(Resource::Work))?;
+        if output.shape().extents() != prepared.extents {
+            return Err(ModularIntegerNetworkError::PlanMismatch);
+        }
+        verify_reduction(
+            &candidate.entries,
+            output.entries(),
+            field.modulus(),
+            &mut budget,
+            integer,
+        )?;
+    }
+    let (requested_bytes, execution_work) = budget.usage();
+    Ok(ModularSparseIntegerNetworkVerification {
         multiplied_pairs,
         execution_work,
         requested_bytes,

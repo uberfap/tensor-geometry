@@ -150,3 +150,98 @@ fn zero_support_can_be_proved_by_cancellation_in_all_fields() {
     assert_eq!(r.modulus_product.try_to_u64(), Some(11));
     assert_eq!(r.accepted_fields.len(), 1);
 }
+
+#[test]
+fn independent_verification_rejects_missing_extra_and_moved_support() {
+    use tensor_geometry::explicit::Error;
+    use tensor_geometry::network_execute::{
+        ModularIntegerNetworkError as E, verify_modular_integer_sparse_network,
+    };
+    let a = entries(&[(1, 77), (123, -55), (99999, 35)]);
+    let inputs = [LabeledSparseIntegerTensor {
+        labels: &[7],
+        extents: &[100000],
+        entries: &a,
+    }];
+    let indices = [NetworkIndex {
+        label: 7,
+        cardinality: 100000,
+    }];
+    let l = ModularSparseIntegerNetworkLimits::default();
+    let p = fields(&[5, 7, 11]);
+    let run = || {
+        execute_modular_integer_sparse_network(
+            &indices,
+            &inputs,
+            SparseNetworkOrder::Greedy,
+            &p,
+            l,
+            &mut budget(),
+        )
+        .unwrap()
+    };
+    let verify =
+        |r: &_| verify_modular_integer_sparse_network(&indices, &inputs, r, l, &mut budget());
+    let mut r = run();
+    verify(&r).unwrap();
+    r.entries.remove(0);
+    assert!(matches!(
+        verify(&r),
+        Err(E::ResidueMismatch { coordinate: 1, .. })
+    ));
+    let mut r = run();
+    r.entries[1].0 = 124;
+    assert!(matches!(
+        verify(&r),
+        Err(E::ResidueMismatch {
+            coordinate: 123,
+            ..
+        })
+    ));
+    let mut r = run();
+    r.entries
+        .insert(1, (2, BigInt::from_u64(1, &mut budget()).unwrap()));
+    assert!(matches!(
+        verify(&r),
+        Err(E::ResidueMismatch { coordinate: 2, .. })
+    ));
+    let mut r = run();
+    r.entries[1].1 = BigInt::zero();
+    assert_eq!(
+        verify(&r).unwrap_err(),
+        E::Storage(Error::ExplicitZero(123))
+    );
+    let mut r = run();
+    r.entries[1].0 = 1;
+    assert_eq!(
+        verify(&r).unwrap_err(),
+        E::Storage(Error::DuplicateCoordinate(1))
+    );
+    let mut r = run();
+    r.entries[1].0 = 0;
+    assert!(matches!(
+        verify(&r),
+        Err(E::Storage(Error::UnsortedCoordinate { .. }))
+    ));
+    let mut r = run();
+    r.magnitude_bound = BigInt::zero();
+    assert_eq!(verify(&r).unwrap_err(), E::MagnitudeBoundMismatch);
+    let mut r = run();
+    r.modulus_product = BigInt::zero();
+    assert_eq!(verify(&r).unwrap_err(), E::ModulusProductMismatch);
+    let mut r = run();
+    r.accepted_fields.clear();
+    r.modulus_product = BigInt::from_u64(1, &mut budget()).unwrap();
+    assert_eq!(verify(&r).unwrap_err(), E::InsufficientModulus);
+    let mut r = run();
+    r.plan.output_labels.clear();
+    assert_eq!(verify(&r).unwrap_err(), E::PlanMismatch);
+    let mut r = run();
+    r.accepted_fields.reverse();
+    verify(&r).unwrap();
+    // Independently computed counters are returned rather than trusting
+    // untrusted report diagnostics.
+    r.multiplied_pairs = u128::MAX;
+    r.execution_work = usize::MAX;
+    verify(&r).unwrap();
+}
