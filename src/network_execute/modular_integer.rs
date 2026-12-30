@@ -3,8 +3,8 @@
 use std::{borrow::Cow, cmp::Ordering, error, fmt};
 
 use super::{
-    DenseNetworkLimits, DenseNetworkOrder, LabeledPrimeTensor, PrimeNetworkError, bind_extents,
-    checked_plan, paired_axes, prime::execute_planned,
+    DenseNetworkLimits, DenseNetworkOrder, PrimeNetworkError, bind_extents, canonical_permutation,
+    checked_plan, paired_axes, prime::Tensor,
 };
 use crate::{
     bigint::{BigInt, BigIntBudget, BigIntError},
@@ -175,6 +175,7 @@ struct Prepared {
     extents: Vec<usize>,
     volume: usize,
     zero_factor: bool,
+    compiled: CompiledSchedule,
 }
 
 fn prepare(
@@ -264,7 +265,7 @@ fn prepare(
             .into()
         },
     )?;
-    admit_intermediate_orders(&labels, &plan, budget)?;
+    let compiled = compile_schedule(&labels, &plan, budget)?;
     let peak = usize::try_from(plan.cost.peak_tensor_entries)
         .map_err(|_| TensorError::LimitExceeded(Resource::Entries))?;
     budget.entries(peak)?;
@@ -287,22 +288,30 @@ fn prepare(
         extents,
         volume,
         zero_factor,
+        compiled,
     })
 }
 
-// Shape preflight must also check unmaterialized intermediates on the
-// zero-factor path. The validated plan has valid live IDs.
-fn admit_intermediate_orders(
+struct CompiledSchedule {
+    contraction_axes: Vec<Vec<(usize, usize)>>,
+    final_permutation: Option<Vec<usize>>,
+    slots: usize,
+}
+
+// Compile the physical axes once after replaying the abstract network plan.
+// This also admits intermediate orders before the zero-factor shortcut.
+fn compile_schedule(
     labels: &[&[usize]],
     plan: &NetworkPlan,
     budget: &mut ExecutionBudget,
-) -> Result<()> {
+) -> Result<CompiledSchedule> {
     let count = labels
         .len()
         .checked_add(plan.steps.len())
         .ok_or(TensorError::ShapeOverflow)?;
     budget.work(count)?;
     let mut live = budget.reserve(count)?;
+    let mut contraction_axes = budget.reserve(plan.steps.len())?;
     live.extend(labels.iter().map(|&l| Some(Cow::Borrowed(l))));
     for step in &plan.steps {
         let left = live[step.pair.left]
@@ -311,11 +320,75 @@ fn admit_intermediate_orders(
         let right = live[step.pair.right]
             .take()
             .ok_or(ModularIntegerNetworkError::PlanMismatch)?;
-        let (_, output) = paired_axes(&left, &right, budget)?;
+        let (pairs, output) = paired_axes(&left, &right, budget)?;
         budget.order(output.len())?;
         live.push(Some(Cow::Owned(output)));
+        contraction_axes.push(pairs);
     }
-    Ok(())
+    let final_labels = live
+        .pop()
+        .flatten()
+        .ok_or(ModularIntegerNetworkError::PlanMismatch)?;
+    let final_permutation = if final_labels.as_ref() == plan.output_labels.as_slice() {
+        None
+    } else {
+        Some(canonical_permutation(
+            &final_labels,
+            &plan.output_labels,
+            budget,
+            ModularIntegerNetworkError::PlanMismatch,
+        )?)
+    };
+    Ok(CompiledSchedule {
+        contraction_axes,
+        final_permutation,
+        slots: count,
+    })
+}
+
+// All operands here are owned prime reductions computed internally; no
+// untrusted precompiled axes are accepted. Retain the checked contraction
+// kernel and both resource budgets; omit repeated label and pair discovery.
+fn execute_compiled<T: Tensor>(
+    mut live: Vec<Option<T>>,
+    plan: &NetworkPlan,
+    compiled: &CompiledSchedule,
+    budget: &mut ExecutionBudget,
+    mut multiplied_pairs: u128,
+) -> Result<(T, u128)> {
+    budget.work(plan.steps.len())?;
+    for (i, (step, axes)) in plan
+        .steps
+        .iter()
+        .zip(&compiled.contraction_axes)
+        .enumerate()
+    {
+        let left = live[step.pair.left]
+            .take()
+            .ok_or(ModularIntegerNetworkError::PlanMismatch)?;
+        let right = live[step.pair.right]
+            .take()
+            .ok_or(ModularIntegerNetworkError::PlanMismatch)?;
+        let (tensor, joined) = left
+            .contract(&right, axes, budget)
+            .map_err(|error| PrimeNetworkError::Contraction { step: i, error })?;
+        if tensor.shape().volume() as u128 != step.output_entries {
+            return Err(ModularIntegerNetworkError::PlanMismatch);
+        }
+        multiplied_pairs = multiplied_pairs
+            .checked_add(joined as u128)
+            .ok_or(TensorError::LimitExceeded(Resource::Work))?;
+        live.push(Some(tensor));
+    }
+    let tensor = live
+        .pop()
+        .flatten()
+        .ok_or(ModularIntegerNetworkError::PlanMismatch)?;
+    let tensor = match &compiled.final_permutation {
+        Some(order) => tensor.permute(order, budget)?,
+        None => tensor,
+    };
+    Ok((tensor, multiplied_pairs))
 }
 
 // Assign each summed label to exactly one of its two incident factors.
@@ -507,40 +580,35 @@ fn scalar_operations(plan: &NetworkPlan, passes: usize, cap: u128) -> Result<u12
 
 fn evaluate(
     inputs: &[LabeledIntegerTensor<'_>],
-    plan: &NetworkPlan,
+    prepared: &Prepared,
     field: PrimeField,
     budget: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
 ) -> Result<PrimeDenseTensor> {
-    budget.work(inputs.len())?;
-    let mut tensors = budget.reserve(inputs.len())?;
+    budget.work(prepared.compiled.slots)?;
+    let mut live = budget.reserve(prepared.compiled.slots)?;
     for (tensor, input) in inputs.iter().enumerate() {
         budget.work(input.entries.len())?;
         let mut reduced = budget.reserve(input.entries.len())?;
         for value in input.entries {
             reduced.push(value.mod_u64(field.modulus(), integer)?);
         }
-        let tensor = PrimeDenseTensor::new_budgeted(field, input.extents, &reduced, budget)
+        let tensor = PrimeDenseTensor::from_reduced_owned(field, input.extents, reduced, budget)
             .map_err(|error| ModularIntegerNetworkError::InputTensor { tensor, error })?;
-        tensors.push(tensor);
+        live.push(Some(tensor));
     }
-    budget.work(inputs.len())?;
-    let mut labeled = budget.reserve(inputs.len())?;
-    labeled.extend(
-        inputs
-            .iter()
-            .zip(&tensors)
-            .map(|(input, tensor)| LabeledPrimeTensor {
-                labels: input.labels,
-                tensor,
-            }),
-    );
-    let (result, _) = execute_planned(&labeled, plan, budget, plan.cost.multiplications)?;
+    let (result, _) = execute_compiled(
+        live,
+        &prepared.plan,
+        &prepared.compiled,
+        budget,
+        prepared.plan.cost.multiplications,
+    )?;
     Ok(result)
 }
 
 /// Reconstruct the exact dense signed integer network. The topology,
-// physical extents, schedule, input limbs, and all supplied fields are
+/// physical extents, schedule, input limbs, and all supplied fields are
 /// checked before prime evaluation. A computable product of oriented sums
 /// of absolute-entry slice maxima gives a certified common magnitude
 /// bound no larger than the product of entry L1 norms; the shortest supplied
@@ -571,7 +639,7 @@ pub fn execute_modular_integer_dense_network(
         scalar_operations(&prepared.plan, passes, limits.network.max_scalar_operations)?;
     let mut batch = ModularBatchReconstruction::new(prepared.volume, passes, integer)?;
     for &field in &fields[..passes] {
-        let result = evaluate(inputs, &prepared.plan, field, &mut budget, integer)?;
+        let result = evaluate(inputs, &prepared, field, &mut budget, integer)?;
         if result.shape().extents() != prepared.extents || result.entries().len() != prepared.volume
         {
             return Err(ModularIntegerNetworkError::PlanMismatch);
@@ -661,7 +729,7 @@ pub fn verify_modular_integer_dense_network(
         limits.network.max_scalar_operations,
     )?;
     for &field in &candidate.accepted_fields {
-        let result = evaluate(inputs, &prepared.plan, field, &mut budget, integer)?;
+        let result = evaluate(inputs, &prepared, field, &mut budget, integer)?;
         if result.shape().extents() != prepared.extents || result.entries().len() != prepared.volume
         {
             return Err(ModularIntegerNetworkError::PlanMismatch);

@@ -126,6 +126,37 @@ impl PrimeDenseTensor {
         entries: &[u64],
         budget: &mut Budget,
     ) -> Result<Self, PrimeTensorError> {
+        let shape = Self::admit_dense_data(field, extents, entries, budget)?;
+        Ok(Self {
+            shape,
+            field,
+            entries: budget.copy(entries)?,
+        })
+    }
+
+    /// The caller already reserved the residue vector in the same execution
+    /// budget. Adopt it rather than allocate a second copy, after all ordinary
+    /// canonical and shape checks.
+    pub(crate) fn from_reduced_owned(
+        field: PrimeField,
+        extents: &[usize],
+        entries: Vec<u64>,
+        budget: &mut Budget,
+    ) -> Result<Self, PrimeTensorError> {
+        let shape = Self::admit_dense_data(field, extents, &entries, budget)?;
+        Ok(Self {
+            shape,
+            field,
+            entries,
+        })
+    }
+
+    fn admit_dense_data(
+        field: PrimeField,
+        extents: &[usize],
+        entries: &[u64],
+        budget: &mut Budget,
+    ) -> Result<Shape, PrimeTensorError> {
         let shape = Shape::checked(extents, budget)?;
         if entries.len() != shape.volume() {
             return Err(Error::EntryCountMismatch {
@@ -139,11 +170,7 @@ impl PrimeDenseTensor {
         for (i, &v) in entries.iter().enumerate() {
             canonical(field, i, v)?;
         }
-        Ok(Self {
-            shape,
-            field,
-            entries: budget.copy(entries)?,
-        })
+        Ok(shape)
     }
 
     /// Reduce the coefficients of a signed dense tensor into the chosen field.
