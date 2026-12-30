@@ -94,6 +94,50 @@ multiply-back. See [the development guide](docs/modular-square-solve.md)
 and [runnable example](examples/modular_square_solve.rs). No automatic
 dispatch or general singular affine-system claim.
 
+## In development: rectangular rank, kernel and affine block solving
+
+The optional modular rectangular solver certifies the exact rank over ℚ
+of arbitrary positive-shape integer matrices, including singular matrices.
+One pivot-minor coordinate certificate describes the entire kernel and
+classifies each right-hand side independently. An optional proof-driven
+search stops as soon as the global exact column span has been verified.
+See the [development guide](docs/modular-rectangular-solve.md) and
+[runnable example](examples/modular_rectangular_solve.rs). A limited prime
+set or exhausted resource budget is inconclusive, not a rank or
+inconsistency claim.
+
+```rust
+use tensor_geometry::bigint::{BigInt, BigIntBudget, BigIntLimits};
+use tensor_geometry::explicit::{Limits, PrimeField};
+use tensor_geometry::modular_reconstruction::{
+    ModularRectangularSolveLimits, ModularRectangularSystem,
+    materialize_modular_rectangular_solution, solve_modular_rectangular_integer_system,
+};
+
+let mut integer = BigIntBudget::new(BigIntLimits::default());
+let a: Vec<_> = [2, 4, 1, 2].into_iter()
+    .map(|x| BigInt::from_i128(x, &mut integer).unwrap())
+    .collect();
+let b: Vec<_> = [6, 6, 3, 4].into_iter()
+    .map(|x| BigInt::from_i128(x, &mut integer).unwrap())
+    .collect();
+let input = ModularRectangularSystem {
+    rows: 2, columns: 2, coefficient: &a, rhs_columns: 2, rhs: &b,
+};
+let fields = [PrimeField::new(101).unwrap()];
+let result = solve_modular_rectangular_integer_system(
+    input, &fields, ModularRectangularSolveLimits::default(), &mut integer,
+).unwrap();
+assert_eq!(result.solution.rank(), 1);
+assert_eq!(result.solution.inconsistent_rows, [None, Some(1)]);
+let affine = materialize_modular_rectangular_solution(
+    input, &result.solution, Limits::default(), &mut integer,
+).unwrap();
+assert_eq!(affine.kernel_columns, 1);
+assert!(affine.particular_numerators[0].is_some());
+assert!(affine.particular_numerators[1].is_none());
+```
+
 ## In development: finite tree-metric certificates
 
 The optional tree-metric recognizer returns an exact half-tick weighted

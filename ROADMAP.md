@@ -141,8 +141,15 @@ Euclidean, planar, or modular realizability.
 Issue [#283](https://github.com/uberfap/tensor-geometry/issues/283) adds
 opt-in exact integer nonsingular square solving with multiple RHS,
 strict bounded reconstruction and a checked common-denominator witness.
-See [the development guide](docs/modular-square-solve.md). General
-singular/rectangular reconstruction and sparse elimination remain separate.
+See [the development guide](docs/modular-square-solve.md).
+
+Issue [#285](https://github.com/uberfap/tensor-geometry/issues/285) extends
+the shared bounded modular core to arbitrary positive-shape integer rank,
+kernel and mixed-consistency block solving. A nonzero modular pivot minor
+certifies a lower rank bound, exact replay proves its matching upper bound,
+and the same coordinate system classifies each RHS. See the
+[development guide](docs/modular-rectangular-solve.md). Sparse elimination
+and automatic dispatch remain separate.
 
 ## Later directions
 

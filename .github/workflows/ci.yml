@@ -182,6 +182,14 @@ jobs:
           cargo +1.85.0 test --locked --release --test modular_square_solve
           cargo +1.85.0 run --locked --release --example modular_square_solve
       - run: python tools/modular_square_solve_oracle.py --check
+      - name: Validate exact modular rectangular systems on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --test modular_rectangular_solve
+          cargo +1.85.0 run --locked --release --example modular_rectangular_solve
+          cargo +1.85.0 run --locked --release --example modular_rectangular_solve -- --oracle > rectangular-evidence.tsv
+          cargo +1.85.0 run --locked --release --example modular_rectangular_solve -- --oracle-proof-driven > rectangular-proof-evidence.tsv
+      - run: python tools/modular_rectangular_oracle.py --check --check-rust rectangular-evidence.tsv
+      - run: python tools/modular_rectangular_oracle.py --check-rust rectangular-proof-evidence.tsv
       - run: python tools/modular_reconstruction_oracle.py --check
       - name: Validate exact rank certificates on Rust 1.85
         run: cargo +1.85.0 test --locked --release --test rank_certificate

@@ -4,6 +4,14 @@
 
 ### Added
 
+- Opt-in modular rectangular integer rank, full kernel and affine block
+  solving using nonsingular pivot minors and exact all-row span replay
+  (#285). Bounded explicit materialization preserves original variable
+  order, including rank-zero and inconsistent RHS. An optional proof-driven
+  discovery schedule can stop at certified deficient rank, with all attempts
+  charged cumulatively. Existing dispatch and release version are unchanged.
+
+
 - Opt-in multi-prime exact square integer block solving, including inverse
   via identity RHS. Reconstruct determinant-scaled Cramer numerators under
   a proven strict magnitude bound, skip singular reductions, and independently
