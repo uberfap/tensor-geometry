@@ -171,3 +171,152 @@ fn zero_shortcut_and_shape_and_field_checks() {
     };
     assert!(run(&input, &[], l).is_err());
 }
+
+#[test]
+fn independent_input_bound_verification_rejects_forged_evidence() {
+    use tensor_geometry::network_execute::verify_modular_integer_dense_network;
+    let a = ints(&[3, -4, 8, -2]);
+    let b = ints(&[6, -5]);
+    let input = [
+        LabeledIntegerTensor {
+            labels: &[5, 3],
+            extents: &[2, 2],
+            entries: &a,
+        },
+        LabeledIntegerTensor {
+            labels: &[3],
+            extents: &[2],
+            entries: &b,
+        },
+    ];
+    let indices = [index(3, 2), index(5, 2)];
+    let l = ModularIntegerNetworkLimits::default();
+    let run = || {
+        execute_modular_integer_dense_network(
+            &indices,
+            &input,
+            DenseNetworkOrder::Greedy,
+            &fields(),
+            l,
+            &mut budget(),
+        )
+        .unwrap()
+    };
+    let verify = |candidate: &_| {
+        verify_modular_integer_dense_network(&indices, &input, candidate, l, &mut budget())
+    };
+    let mut r = run();
+    verify(&r).unwrap();
+    assert_eq!(r.entries, ints(&[38, 58]));
+    r.entries[0] = ints(&[39]).pop().unwrap();
+    assert!(matches!(
+        verify(&r),
+        Err(E::ResidueMismatch { coordinate: 0, .. })
+    ));
+    let mut r = run();
+    r.magnitude_bound = BigInt::zero();
+    assert_eq!(verify(&r).unwrap_err(), E::MagnitudeBoundMismatch);
+    let mut r = run();
+    r.modulus_product = BigInt::zero();
+    assert_eq!(verify(&r).unwrap_err(), E::ModulusProductMismatch);
+    let mut r = run();
+    r.output_extents.clear();
+    assert_eq!(verify(&r).unwrap_err(), E::OutputShapeMismatch);
+    let mut r = run();
+    r.plan.cost.additions += 1;
+    assert_eq!(verify(&r).unwrap_err(), E::PlanMismatch);
+    let mut r = run();
+    r.accepted_fields.push(r.accepted_fields[0]);
+    assert!(matches!(verify(&r), Err(E::DuplicatePrime(_))));
+    let mut r = run();
+    r.entries[1] = ints(&[1000000]).pop().unwrap();
+    assert_eq!(
+        verify(&r).unwrap_err(),
+        E::CoordinateOutOfBound { coordinate: 1 }
+    );
+    let mut r = run();
+    r.accepted_fields.clear();
+    r.modulus_product = ints(&[1]).pop().unwrap();
+    assert_eq!(verify(&r).unwrap_err(), E::InsufficientModulus);
+    // Diagnostics are not part of the mathematical witness.
+    let mut r = run();
+    r.plan.work_used = usize::MAX;
+    r.execution_work = usize::MAX;
+    r.scalar_operations = u128::MAX;
+    verify(&r).unwrap();
+}
+
+#[test]
+fn zero_shortcut_cannot_bypass_intermediate_order_admission() {
+    let zero = ints(&[0]);
+    let one = ints(&[1]);
+    let input = [
+        LabeledIntegerTensor {
+            labels: &[0, 1],
+            extents: &[1, 1],
+            entries: &zero,
+        },
+        LabeledIntegerTensor {
+            labels: &[1, 2],
+            extents: &[1, 1],
+            entries: &one,
+        },
+        LabeledIntegerTensor {
+            labels: &[2, 3],
+            extents: &[1, 1],
+            entries: &one,
+        },
+        LabeledIntegerTensor {
+            labels: &[3, 4],
+            extents: &[1, 1],
+            entries: &one,
+        },
+    ];
+    let indices = [
+        index(0, 1),
+        index(1, 1),
+        index(2, 1),
+        index(3, 1),
+        index(4, 1),
+    ];
+    let schedule = [
+        NetworkPair { left: 0, right: 2 },
+        NetworkPair { left: 1, right: 4 },
+        NetworkPair { left: 3, right: 5 },
+    ];
+    let l = ModularIntegerNetworkLimits {
+        network: DenseNetworkLimits {
+            execution: Limits {
+                max_order: 2,
+                ..Limits::default()
+            },
+            ..DenseNetworkLimits::default()
+        },
+        ..ModularIntegerNetworkLimits::default()
+    };
+    assert_eq!(
+        execute_modular_integer_dense_network(
+            &indices,
+            &input,
+            DenseNetworkOrder::Schedule(&schedule),
+            &[],
+            l,
+            &mut budget()
+        )
+        .unwrap_err(),
+        E::Storage(Error::LimitExceeded(
+            tensor_geometry::explicit::Resource::Order
+        ))
+    );
+    assert!(
+        execute_modular_integer_dense_network(
+            &indices,
+            &input,
+            DenseNetworkOrder::Greedy,
+            &[],
+            l,
+            &mut budget()
+        )
+        .is_ok()
+    );
+}

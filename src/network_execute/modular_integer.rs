@@ -1,10 +1,10 @@
 //! Exact wide integer network outputs from internally evaluated prime fields.
 
-use std::{cmp::Ordering, error, fmt};
+use std::{borrow::Cow, cmp::Ordering, error, fmt};
 
 use super::{
     DenseNetworkLimits, DenseNetworkOrder, LabeledPrimeTensor, PrimeNetworkError, bind_extents,
-    checked_plan, prime::execute_planned,
+    checked_plan, paired_axes, prime::execute_planned,
 };
 use crate::{
     bigint::{BigInt, BigIntBudget, BigIntError},
@@ -65,6 +65,17 @@ pub struct ModularIntegerNetworkExecution {
     pub arithmetic_requested_bytes: usize,
 }
 
+/// Resource accounting from independent verification against trusted inputs.
+/// Constructor diagnostics are not trusted by the verifier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModularIntegerNetworkVerification {
+    pub scalar_operations: u128,
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
 /// Failure to complete a strict bounded integer network reconstruction.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -88,6 +99,21 @@ pub enum ModularIntegerNetworkError {
         required: Option<u128>,
     },
     PlanMismatch,
+    /// The proposed output extents or count differ from the trusted plan.
+    OutputShapeMismatch,
+    /// The proposed evidence differs from the independently derived bound.
+    MagnitudeBoundMismatch,
+    /// The proposed modulus is not the product of the accepted fields.
+    ModulusProductMismatch,
+    /// The proposed coordinate lies outside the recomputed bound.
+    CoordinateOutOfBound {
+        coordinate: usize,
+    },
+    /// A prime evaluation disagrees with a proposed integer coordinate.
+    ResidueMismatch {
+        coordinate: usize,
+        modulus: u64,
+    },
 }
 
 impl From<NetworkPlanError> for ModularIntegerNetworkError {
@@ -238,6 +264,7 @@ fn prepare(
             .into()
         },
     )?;
+    admit_intermediate_orders(&labels, &plan, budget)?;
     let peak = usize::try_from(plan.cost.peak_tensor_entries)
         .map_err(|_| TensorError::LimitExceeded(Resource::Entries))?;
     budget.entries(peak)?;
@@ -261,6 +288,34 @@ fn prepare(
         volume,
         zero_factor,
     })
+}
+
+// Shape preflight must also check unmaterialized intermediates on the
+// zero-factor path. The validated plan has valid live IDs.
+fn admit_intermediate_orders(
+    labels: &[&[usize]],
+    plan: &NetworkPlan,
+    budget: &mut ExecutionBudget,
+) -> Result<()> {
+    let count = labels
+        .len()
+        .checked_add(plan.steps.len())
+        .ok_or(TensorError::ShapeOverflow)?;
+    budget.work(count)?;
+    let mut live = budget.reserve(count)?;
+    live.extend(labels.iter().map(|&l| Some(Cow::Borrowed(l))));
+    for step in &plan.steps {
+        let left = live[step.pair.left]
+            .take()
+            .ok_or(ModularIntegerNetworkError::PlanMismatch)?;
+        let right = live[step.pair.right]
+            .take()
+            .ok_or(ModularIntegerNetworkError::PlanMismatch)?;
+        let (_, output) = paired_axes(&left, &right, budget)?;
+        budget.order(output.len())?;
+        live.push(Some(Cow::Owned(output)));
+    }
+    Ok(())
 }
 
 // For fixed open coordinates, each summand is a product of one entry
@@ -434,6 +489,96 @@ pub fn execute_modular_integer_dense_network(
         magnitude_bound: bound,
         modulus_product,
         accepted_fields,
+        scalar_operations,
+        execution_work,
+        requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+/// Independently verify a proposed integer network output against the exact
+/// trusted operands. Replays topology, shape, and schedule; recomputes the
+/// magnitude bound and product of distinct validated fields; checks every
+/// coordinate is bounded; evaluates the original network over each field;
+/// then directly compares each proposed coordinate modulo that prime.
+///
+/// No CRT representatives, retained observations, or constructor counters
+/// are trusted by this verifier, and no reconstruction algorithm is rerun.
+/// The field contraction implementation is shared with the constructor.
+/// A successful verification proves the complete exact integer output by
+/// the strict common bound and CRT uniqueness. It does not certify the
+/// original scalar operation or allocation diagnostics.
+pub fn verify_modular_integer_dense_network(
+    indices: &[NetworkIndex],
+    inputs: &[LabeledIntegerTensor<'_>],
+    candidate: &ModularIntegerNetworkExecution,
+    limits: ModularIntegerNetworkLimits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularIntegerNetworkVerification> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut budget = ExecutionBudget::new(limits.network.execution);
+    let prepared = prepare(
+        indices,
+        inputs,
+        DenseNetworkOrder::Plan(&candidate.plan),
+        limits,
+        &mut budget,
+        integer,
+    )?;
+    validate_fields(&candidate.accepted_fields, limits.max_primes, &mut budget)?;
+    if candidate.output_extents != prepared.extents || candidate.entries.len() != prepared.volume {
+        return Err(ModularIntegerNetworkError::OutputShapeMismatch);
+    }
+    let bound = compute_bound(&prepared, inputs, &mut budget, integer)?;
+    if bound.checked_cmp(&candidate.magnitude_bound, integer)? != Ordering::Equal {
+        return Err(ModularIntegerNetworkError::MagnitudeBoundMismatch);
+    }
+    let mut product = BigInt::from_u64(1, integer)?;
+    for &field in &candidate.accepted_fields {
+        budget.work(1)?;
+        product = product.checked_mul_u64(field.modulus(), integer)?;
+    }
+    if product.checked_cmp(&candidate.modulus_product, integer)? != Ordering::Equal {
+        return Err(ModularIntegerNetworkError::ModulusProductMismatch);
+    }
+    if product.checked_cmp(&bound.checked_mul_u64(2, integer)?, integer)? != Ordering::Greater {
+        return Err(ModularIntegerNetworkError::InsufficientModulus);
+    }
+    budget.work(candidate.entries.len())?;
+    for (coordinate, value) in candidate.entries.iter().enumerate() {
+        let abs = value.checked_clone(integer)?.into_abs();
+        if abs.checked_cmp(&bound, integer)? == Ordering::Greater {
+            return Err(ModularIntegerNetworkError::CoordinateOutOfBound { coordinate });
+        }
+    }
+    let scalar_operations = scalar_operations(
+        &prepared.plan,
+        candidate.accepted_fields.len(),
+        limits.network.max_scalar_operations,
+    )?;
+    for &field in &candidate.accepted_fields {
+        let result = evaluate(inputs, &prepared.plan, field, &mut budget, integer)?;
+        if result.shape().extents() != prepared.extents || result.entries().len() != prepared.volume
+        {
+            return Err(ModularIntegerNetworkError::PlanMismatch);
+        }
+        let p = field.modulus();
+        budget.work(prepared.volume)?;
+        for (coordinate, (value, &residue)) in
+            candidate.entries.iter().zip(result.entries()).enumerate()
+        {
+            if value.mod_u64(p, integer)? != residue {
+                return Err(ModularIntegerNetworkError::ResidueMismatch {
+                    coordinate,
+                    modulus: p,
+                });
+            }
+        }
+    }
+    let (requested_bytes, execution_work) = budget.usage();
+    Ok(ModularIntegerNetworkVerification {
         scalar_operations,
         execution_work,
         requested_bytes,

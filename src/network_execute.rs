@@ -18,7 +18,8 @@ pub use big_rational::{
 
 pub use modular_integer::{
     LabeledIntegerTensor, ModularIntegerNetworkError, ModularIntegerNetworkExecution,
-    ModularIntegerNetworkLimits, execute_modular_integer_dense_network,
+    ModularIntegerNetworkLimits, ModularIntegerNetworkVerification,
+    execute_modular_integer_dense_network, verify_modular_integer_dense_network,
 };
 pub use prime::{
     LabeledPrimeTensor, PrimeNetworkError, PrimeNetworkExecution, execute_prime_dense_network,
