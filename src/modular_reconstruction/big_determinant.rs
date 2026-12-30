@@ -164,7 +164,7 @@ pub(super) fn validate_determinant_fields(
 // numerical rank heuristic. The successful result maps row to column.
 fn support_matching(
     order: usize,
-    entries: &[BigInt],
+    nonzero: impl Fn(usize, usize) -> bool,
     execution: &mut ExecutionBudget,
 ) -> Result<Option<Vec<usize>>> {
     const UNMATCHED: usize = usize::MAX;
@@ -188,7 +188,7 @@ fn support_matching(
             tail += 1;
             execution.work(order)?;
             for col in 0..order {
-                if parent[col] != UNMATCHED || entries[row * order + col].is_zero() {
+                if parent[col] != UNMATCHED || !nonzero(row, col) {
                     continue;
                 }
                 parent[col] = row;
@@ -229,7 +229,7 @@ fn support_matching(
 // never allocate a dense additional adjacency matrix or recurse.
 fn support_components(
     order: usize,
-    entries: &[BigInt],
+    nonzero: impl Fn(usize, usize) -> bool,
     matching: &[usize],
     execution: &mut ExecutionBudget,
 ) -> Result<(Vec<usize>, Vec<usize>)> {
@@ -254,7 +254,7 @@ fn support_components(
             }
             let col = *next;
             *next += 1;
-            if !seen[col] && !entries[*row * order + matching[col]].is_zero() {
+            if !seen[col] && nonzero(*row, matching[col]) {
                 seen[col] = true;
                 stack.push((col, 0));
             }
@@ -275,7 +275,7 @@ fn support_components(
             members.push(row);
             execution.work(order)?;
             for pred in 0..order {
-                if !seen[pred] && !entries[pred * order + matching[row]].is_zero() {
+                if !seen[pred] && nonzero(pred, matching[row]) {
                     seen[pred] = true;
                     stack.push((pred, 0));
                 }
@@ -284,6 +284,35 @@ fn support_components(
         ends.push(members.len());
     }
     Ok((members, ends))
+}
+
+// The determinant is unchanged if all entries between distinct diagonal
+// matched-support SCCs are zeroed. Map physical row/column coordinates
+// to their shared block; a missing matching proves the determinant zero.
+pub(super) fn determinant_support_blocks(
+    order: usize,
+    nonzero: impl Fn(usize, usize) -> bool,
+    execution: &mut ExecutionBudget,
+) -> Result<Option<(Vec<usize>, Vec<usize>)>> {
+    let Some(matching) = support_matching(order, &nonzero, execution)? else {
+        return Ok(None);
+    };
+    let (members, ends) = support_components(order, &nonzero, &matching, execution)?;
+    let mut row_block = execution.reserve(order)?;
+    let mut col_block = execution.reserve(order)?;
+    execution.loop_work(order, 2)?;
+    row_block.resize(order, 0);
+    col_block.resize(order, 0);
+    let mut start = 0;
+    for (block, end) in ends.into_iter().enumerate() {
+        execution.work(end - start)?;
+        for &i in &members[start..end] {
+            row_block[i] = block;
+            col_block[matching[i]] = block;
+        }
+        start = end;
+    }
+    Ok(Some((row_block, col_block)))
 }
 
 fn block_norm_product(
@@ -363,10 +392,17 @@ fn determinant_plan(
     if zero {
         return Ok((BigInt::zero(), None));
     }
-    let Some(matching) = support_matching(order, entries, execution)? else {
+    let Some(matching) =
+        support_matching(order, |i, j| !entries[i * order + j].is_zero(), execution)?
+    else {
         return Ok((BigInt::zero(), None));
     };
-    let (members, ends) = support_components(order, entries, &matching, execution)?;
+    let (members, ends) = support_components(
+        order,
+        |i, j| !entries[i * order + j].is_zero(),
+        &matching,
+        execution,
+    )?;
     let mut bound = BigInt::from_u64(1, integer)?;
     let mut start = 0;
     for &end in &ends {

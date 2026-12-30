@@ -3,22 +3,29 @@ use super::{
     ModularIntegerDeterminant, ModularIntegerDeterminantError, ModularIntegerDeterminantLimits,
     ModularRationalRectangularError, ModularRationalRectangularSystem,
     big_determinant::{
-        determinant_with_budget, validate_determinant_fields, verify_determinant_with_budget,
+        determinant_support_blocks, determinant_with_budget, validate_determinant_fields,
+        verify_determinant_with_budget,
     },
-    rational_rectangular::{admit_system, clear_rows, trusted_rows},
+    rational_rectangular::admit_system,
 };
 use crate::{
     big_rational::BigRational,
-    bigint::{BigIntBudget, BigIntError},
+    bigint::{BigInt, BigIntBudget, BigIntError},
     explicit::{Error as TensorError, ExecutionBudget, Limits, PrimeField},
-    rational_scale::{FactoredScale, RationalScaleError, ScaleProductError, admit_scales},
+    rational_scale::{
+        FactoredScale, RationalScaleError, ScaleProductError, admit_rational, admit_scales,
+        integer_content, primitive_rational_coefficient, rational_lcm,
+    },
 };
-use std::{error, fmt};
+use std::{cmp::Ordering, error, fmt};
 
 /// Compact exact signed rational determinant:
 /// determinant(A) = integer.determinant * product(row_scales).
-/// Each positive canonical scale converts a primitive integer row
-/// back to the original rational row. Zero rows use unit scale.
+/// First omit entries outside matched-support diagonal blocks (these
+/// cannot affect the determinant); each canonical positive scale
+/// converts a primitive integer row back to its retained rational row.
+/// A support graph without perfect matching uses all-zero primitive
+/// entries and unit scales, since the original determinant is zero.
 /// No potentially enormous product of scale denominators is formed.
 #[derive(Debug, Eq, PartialEq)]
 pub struct ModularRationalDeterminant {
@@ -137,8 +144,53 @@ fn square_system(order: usize, entries: &[BigRational]) -> ModularRationalRectan
     }
 }
 
+// Ignore off-block coefficients only after full input admission and an
+// exact support proof. This also avoids enormous denominator LCMs on
+// entries which are in no nonzero determinant term. For structural zero,
+// no denominator clearing is needed at all.
+fn clear_supported_rows(
+    order: usize,
+    entries: &[BigRational],
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<(Vec<BigInt>, Vec<BigRational>)> {
+    let support =
+        determinant_support_blocks(order, |i, j| !entries[i * order + j].is_zero(), execution)?;
+    let mut primitive = execution.reserve(entries.len())?;
+    let mut scales = execution.reserve(order)?;
+    if let Some((rows, columns)) = support {
+        for (i, row) in entries.chunks_exact(order).enumerate() {
+            execution.loop_work(order, 3)?;
+            let retained = row
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| rows[i] == columns[*j])
+                .map(|(_, x)| x);
+            let content = integer_content(retained.clone().map(BigRational::numerator), integer)?;
+            let lcm = rational_lcm(retained, integer)?;
+            for (j, value) in row.iter().enumerate() {
+                primitive.push(if rows[i] == columns[j] {
+                    primitive_rational_coefficient(value, &lcm, &content, integer)?
+                } else {
+                    BigInt::zero()
+                });
+            }
+            scales.push(BigRational::from_ratio(&content, &lcm, integer)?);
+        }
+    } else {
+        execution.work(entries.len())?;
+        primitive.resize_with(entries.len(), BigInt::zero);
+        execution.work(order)?;
+        let one = BigInt::from_u64(1, integer)?;
+        for _ in 0..order {
+            scales.push(BigRational::from_integer(&one, integer)?);
+        }
+    }
+    Ok((primitive, scales))
+}
+
 /// Compute a compact exact rational determinant by canonical primitive
-/// row clearing and the signed integer determinant CRT. Positive orders
+/// row clearing of determinant-relevant blocks and signed integer CRT. Positive orders
 /// and exact row-major shape are required. The supplied fields are all
 /// validated before denominator clearing; all stages share cumulative
 /// execution and integer budgets.
@@ -155,10 +207,10 @@ pub fn determinant_modular_rational_matrix(
     let system = square_system(order, entries);
     admit_system(system, &mut execution, integer)?;
     validate_determinant_fields(fields, limits.max_primes, &mut execution)?;
-    let cleared = clear_rows(system, &mut execution, integer)?;
+    let (primitive, scales) = clear_supported_rows(order, entries, &mut execution, integer)?;
     let inner = determinant_with_budget(
         order,
-        &cleared.a,
+        &primitive,
         fields,
         limits.max_primes,
         &mut execution,
@@ -168,7 +220,7 @@ pub fn determinant_modular_rational_matrix(
     Ok(ModularRationalDeterminant {
         order,
         integer: inner,
-        row_scales: cleared.scales,
+        row_scales: scales,
         execution_work,
         requested_bytes,
         arithmetic_work: integer.work_used() - start_work,
@@ -202,15 +254,32 @@ pub fn verify_modular_rational_determinant(
         limits.max_primes,
         &mut execution,
     )?;
-    let cleared = trusted_rows(
-        square_system(order, entries),
-        &candidate.row_scales,
-        &mut execution,
-        integer,
-    )?;
+    admit_system(square_system(order, entries), &mut execution, integer)?;
+    if candidate.row_scales.len() != order {
+        return Err(ModularRationalDeterminantError::ScaleCountMismatch {
+            expected: order,
+            actual: candidate.row_scales.len(),
+        });
+    }
+    let (primitive, scales) = clear_supported_rows(order, entries, &mut execution, integer)?;
+    execution.work(order)?;
+    for (row, (actual, expected)) in candidate.row_scales.iter().zip(&scales).enumerate() {
+        admit_rational(actual, integer)?;
+        if actual
+            .numerator()
+            .checked_cmp(expected.numerator(), integer)?
+            != Ordering::Equal
+            || actual
+                .denominator()
+                .checked_cmp(expected.denominator(), integer)?
+                != Ordering::Equal
+        {
+            return Err(ModularRationalDeterminantError::ScaleMismatch { row });
+        }
+    }
     verify_determinant_with_budget(
         order,
-        &cleared.a,
+        &primitive,
         &candidate.integer,
         limits.max_primes,
         &mut execution,

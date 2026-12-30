@@ -40,14 +40,14 @@ fn rational_content_removed_before_clearing_and_singular_fields_admitted() {
         max_limbs: 1,
         ..BigIntLimits::default()
     });
-    // Primitive [5,3; 0,1], scales [2^31/15,1/7], valid despite naive 2^31*5.
+    // Off-block coefficient is ignored before clearing; primitive identity, scales [2^31/3,1/7].
     let r = determinant_modular_rational_matrix(2, &a, &fields(&[11]), l, &mut b).unwrap();
-    assert_eq!(r.integer.determinant.try_to_i128(), Some(5));
-    assert_eq!(r.row_scales, rats(&[(1i128 << 31, 15), (1, 7)]));
+    assert_eq!(r.integer.determinant.try_to_i128(), Some(1));
+    assert_eq!(r.row_scales, rats(&[(1i128 << 31, 3), (1, 7)]));
     let a = rats(&[(0, 1), (0, 1), (1, 7), (2, 7)]);
     let r = determinant_modular_rational_matrix(2, &a, &[], l, &mut budget()).unwrap();
     assert!(r.integer.determinant.is_zero());
-    assert_eq!(r.row_scales, rats(&[(1, 1), (1, 7)]));
+    assert_eq!(r.row_scales, rats(&[(1, 1), (1, 1)]));
     assert!(
         determinant_modular_rational_matrix(2, &a, &fields(&[3, 3]), l, &mut budget()).is_err()
     );
@@ -142,4 +142,63 @@ fn materialize_signed_rational_determinants_without_uncancelled_intermediate_pro
     );
     r.row_scales[0] = rats(&[(-1, 1)]).pop().unwrap();
     assert!(materialize_modular_rational_determinant(&r, Limits::default(), &mut b).is_err());
+}
+
+#[test]
+fn determinant_support_restriction_removes_irrelevant_denominator_lcms() {
+    use tensor_geometry::explicit::Limits;
+    use tensor_geometry::modular_reconstruction::{
+        materialize_modular_rational_determinant, verify_modular_rational_determinant,
+    };
+    let p = 2147483647;
+    let q = 2147483629;
+    let l = ModularIntegerDeterminantLimits::default();
+    let mut b = BigIntBudget::new(BigIntLimits {
+        max_limbs: 1,
+        ..BigIntLimits::default()
+    });
+    // Two huge coprime denominators in irrelevant off-block positions.
+    // The full first row LCM exceeds one limb, but determinant exactly1.
+    let a = rats(&[
+        (1, 1),
+        (1, p),
+        (1, q),
+        (0, 1),
+        (1, 1),
+        (1, q),
+        (0, 1),
+        (0, 1),
+        (1, 1),
+    ]);
+    let r = determinant_modular_rational_matrix(3, &a, &fields(&[3]), l, &mut b).unwrap();
+    assert_eq!(r.row_scales, rats(&[(1, 1); 3]));
+    verify_modular_rational_determinant(3, &a, &r, l, &mut b).unwrap();
+    assert_eq!(
+        materialize_modular_rational_determinant(&r, Limits::default(), &mut b)
+            .unwrap()
+            .determinant,
+        rats(&[(1, 1)]).pop().unwrap()
+    );
+    // No zero row or column, but Hall failure, including impossible full
+    // denominator LCM: no field precision or scale arithmetic is needed.
+    let a = rats(&[
+        (1, 1),
+        (0, 1),
+        (0, 1),
+        (1, p),
+        (0, 1),
+        (0, 1),
+        (1, 1),
+        (1, p),
+        (1, q),
+    ]);
+    let r = determinant_modular_rational_matrix(3, &a, &[], l, &mut b).unwrap();
+    assert!(r.integer.determinant.is_zero());
+    assert_eq!(r.row_scales, rats(&[(1, 1); 3]));
+    verify_modular_rational_determinant(3, &a, &r, l, &mut b).unwrap();
+    // Dense SCC still removes content before clearing.
+    let a = rats(&[(1i128 << 31, 3), (1i128 << 31, 5), (1, 1), (1, 1)]);
+    let r = determinant_modular_rational_matrix(2, &a, &fields(&[37]), l, &mut b).unwrap();
+    assert_eq!(r.integer.determinant.try_to_i128(), Some(2));
+    assert_eq!(r.row_scales, rats(&[(1i128 << 31, 15), (1, 1)]));
 }
