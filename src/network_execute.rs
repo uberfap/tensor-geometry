@@ -30,7 +30,8 @@ pub use modular_integer::{
 };
 pub use modular_rational::{
     ExactNetworkEntries, LabeledExactTensor, ModularRationalNetworkError,
-    ModularRationalNetworkExecution, execute_modular_rational_network,
+    ModularRationalNetworkExecution, ModularRationalNetworkVerification,
+    execute_modular_rational_network, verify_modular_rational_network,
 };
 pub use prime::{
     LabeledPrimeTensor, PrimeNetworkError, PrimeNetworkExecution, execute_prime_dense_network,

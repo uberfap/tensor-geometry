@@ -2,6 +2,7 @@
 use super::{
     LabeledSparseIntegerTensor, ModularIntegerNetworkError, ModularSparseIntegerNetworkExecution,
     ModularSparseIntegerNetworkLimits, SparseNetworkOrder, execute_modular_integer_sparse_network,
+    verify_modular_integer_sparse_network,
 };
 use crate::{
     big_rational::BigRational,
@@ -13,7 +14,7 @@ use crate::{
         primitive_rational_coefficient, rational_lcm,
     },
 };
-use std::{error, fmt};
+use std::{cmp::Ordering, error, fmt};
 
 /// Borrowed exact coefficients of one mixed-storage tensor. Sparse
 /// offsets are flat, sorted, distinct and nonzero; dense storage has one
@@ -57,6 +58,17 @@ pub struct ModularRationalNetworkExecution {
     pub arithmetic_requested_bytes: usize,
 }
 
+/// Resource accounting from independent trusted-input replay of a mixed
+/// rational certificate. Constructor counters are never trusted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModularRationalNetworkVerification {
+    pub multiplied_pairs: u128,
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
 /// Failure of a checked rational network pipeline.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -64,6 +76,8 @@ pub enum ModularRationalNetworkError {
     Storage(TensorError),
     Scale(RationalScaleError),
     Network(ModularIntegerNetworkError),
+    ScaleCountMismatch { expected: usize, actual: usize },
+    ScaleMismatch { factor: usize },
 }
 impl From<TensorError> for ModularRationalNetworkError {
     fn from(e: TensorError) -> Self {
@@ -96,6 +110,13 @@ impl fmt::Display for ModularRationalNetworkError {
             Self::Storage(e) => e.fmt(out),
             Self::Scale(e) => e.fmt(out),
             Self::Network(e) => e.fmt(out),
+            Self::ScaleCountMismatch { expected, actual } => write!(
+                out,
+                "expected {expected} rational factor scales, received {actual}"
+            ),
+            Self::ScaleMismatch { factor } => {
+                write!(out, "rational factor scale mismatch at input {factor}")
+            }
         }
     }
 }
@@ -105,6 +126,7 @@ impl error::Error for ModularRationalNetworkError {
             Self::Storage(e) => Some(e),
             Self::Scale(e) => Some(e),
             Self::Network(e) => Some(e),
+            Self::ScaleCountMismatch { .. } | Self::ScaleMismatch { .. } => None,
         }
     }
 }
@@ -444,6 +466,65 @@ pub fn execute_modular_rational_network(
         scales: cleared.scales,
         execution_work,
         requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+/// Independently replay a compact rational network certificate against its
+/// original trusted mixed operands. Re-derive each canonical positive
+/// factor scale and the primitive integer coefficients, then verify the
+/// complete sparse CRT numerator certificate (including omitted zeros).
+/// No caller-supplied scale or representative is substituted for trusted
+/// input arithmetic. No denominator product or per-output fraction need
+/// be constructed by this verifier.
+pub fn verify_modular_rational_network(
+    indices: &[NetworkIndex],
+    inputs: &[LabeledExactTensor<'_>],
+    candidate: &ModularRationalNetworkExecution,
+    limits: ModularSparseIntegerNetworkLimits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularRationalNetworkVerification> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut budget = ExecutionBudget::new(limits.network.execution);
+    if candidate.scales.len() != inputs.len() {
+        return Err(ModularRationalNetworkError::ScaleCountMismatch {
+            expected: inputs.len(),
+            actual: candidate.scales.len(),
+        });
+    }
+    let cleared = clear_inputs(inputs, limits, &mut budget, integer)?;
+    budget.work(inputs.len())?;
+    for (factor, (actual, expected)) in candidate.scales.iter().zip(&cleared.scales).enumerate() {
+        // BigRational is canonical; two bounded integer component
+        // comparisons establish exact equality without cross-products.
+        admit_rational(actual, integer)?;
+        if actual
+            .numerator()
+            .checked_cmp(expected.numerator(), integer)?
+            != Ordering::Equal
+            || actual
+                .denominator()
+                .checked_cmp(expected.denominator(), integer)?
+                != Ordering::Equal
+        {
+            return Err(ModularRationalNetworkError::ScaleMismatch { factor });
+        }
+    }
+    let labeled = labeled_cleared(inputs, &cleared, &mut budget)?;
+    let used = budget.usage();
+    let replay = verify_modular_integer_sparse_network(
+        indices,
+        &labeled,
+        &candidate.numerator,
+        remaining_limits(limits, used),
+        integer,
+    )?;
+    Ok(ModularRationalNetworkVerification {
+        multiplied_pairs: replay.multiplied_pairs,
+        execution_work: used.1 + replay.execution_work,
+        requested_bytes: used.0 + replay.requested_bytes,
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })

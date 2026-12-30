@@ -193,3 +193,75 @@ fn raw_content_before_clearing_avoids_transient_limb_overflow() {
     assert_eq!(result.scales, rats(&[(1i128 << 31, 15)]));
     assert_eq!(result.numerator.accepted_fields, [field(11)]);
 }
+
+#[test]
+fn independent_rational_certificate_rederives_scales_and_primitive_support() {
+    use tensor_geometry::network_execute::{
+        ModularIntegerNetworkError, ModularRationalNetworkError as E,
+        verify_modular_rational_network,
+    };
+    let a = rats(&[(2, 3), (-4, 3)]);
+    let b = si(&[(0, 7), (1, 14)]);
+    let input = [
+        LabeledExactTensor {
+            labels: &[2],
+            extents: &[2],
+            entries: ExactNetworkEntries::DenseRational(&a),
+        },
+        LabeledExactTensor {
+            labels: &[2],
+            extents: &[2],
+            entries: ExactNetworkEntries::SparseInteger(&b),
+        },
+    ];
+    let labels = [NetworkIndex {
+        label: 2,
+        cardinality: 2,
+    }];
+    let l = ModularSparseIntegerNetworkLimits::default();
+    let run = || {
+        execute_modular_rational_network(
+            &labels,
+            &input,
+            SparseNetworkOrder::Greedy,
+            &[field(11), field(17)],
+            l,
+            &mut budget(),
+        )
+        .unwrap()
+    };
+    let verify = |candidate: &_| {
+        verify_modular_rational_network(&labels, &input, candidate, l, &mut budget())
+    };
+    let mut r = run();
+    verify(&r).unwrap();
+    r.scales[0] = rats(&[(2, 5)]).pop().unwrap();
+    assert_eq!(verify(&r).unwrap_err(), E::ScaleMismatch { factor: 0 });
+    let mut r = run();
+    r.scales.pop();
+    assert_eq!(
+        verify(&r).unwrap_err(),
+        E::ScaleCountMismatch {
+            expected: 2,
+            actual: 1
+        }
+    );
+    let mut r = run();
+    r.numerator.entries.clear();
+    assert!(matches!(
+        verify(&r),
+        Err(E::Network(
+            ModularIntegerNetworkError::ResidueMismatch { .. }
+        ))
+    ));
+    let mut r = run();
+    r.numerator.modulus_product = BigInt::zero();
+    assert_eq!(
+        verify(&r).unwrap_err(),
+        E::Network(ModularIntegerNetworkError::ModulusProductMismatch)
+    );
+    let mut r = run();
+    r.execution_work = usize::MAX;
+    r.numerator.execution_work = usize::MAX;
+    verify(&r).unwrap();
+}
