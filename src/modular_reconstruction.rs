@@ -25,7 +25,9 @@ pub use rectangular_solve::{
 };
 pub use square_solve::{
     ModularSquareSolution, ModularSquareSolve, ModularSquareSolveError, ModularSquareSolveLimits,
-    solve_modular_square_integer_system, verify_modular_square_solution,
+    ModularSquareStrategicSolve, ModularSquareStrategicVerification, ModularSquareStrategy,
+    solve_modular_square_integer_system, solve_modular_square_integer_system_strategic,
+    verify_modular_square_solution, verify_modular_square_strategic_solution,
 };
 
 /// An exact modular reconstruction could not complete.

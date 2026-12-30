@@ -11,6 +11,12 @@ use super::{
     BatchMagnitudeBounds, BatchReconstructionError, ModularBatchReconstruction, ReconstructionError,
 };
 
+mod strategic;
+pub use strategic::{
+    ModularSquareStrategicSolve, ModularSquareStrategicVerification, ModularSquareStrategy,
+    solve_modular_square_integer_system_strategic, verify_modular_square_strategic_solution,
+};
+
 /// Cumulative admission for one modular solve, including all supplied primes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModularSquareSolveLimits {
