@@ -138,6 +138,31 @@ assert!(affine.particular_numerators[0].is_some());
 assert!(affine.particular_numerators[1].is_none());
 ```
 
+## In development: shared-modulus batch reconstruction
+
+The optional batched CRT accumulator reconstructs an exact signed integer
+coordinate block under explicit uniform or individual magnitude bounds.
+All coordinates share a modulus product and modular inverse per prime.
+Complete prime observation vectors are inserted atomically, and all
+reconstructed coordinates undergo independent residue replay. See the
+[development guide](docs/modular-batch-reconstruction.md) and
+[wide tensor contraction example](examples/modular_batch_reconstruction.rs).
+Existing scalar and tensor execution dispatch are unchanged.
+
+```rust
+use tensor_geometry::bigint::{BigInt, BigIntBudget, BigIntLimits};
+use tensor_geometry::modular_reconstruction::{BatchMagnitudeBounds, ModularBatchReconstruction};
+let mut budget = BigIntBudget::new(BigIntLimits::default());
+let mut crt = ModularBatchReconstruction::new(2, 2, &mut budget).unwrap();
+crt.add_congruence(5, &[2, 1], &mut budget).unwrap();
+crt.add_congruence(7, &[6, 4], &mut budget).unwrap();
+let bound = BigInt::from_u64(11, &mut budget).unwrap();
+let values = crt.reconstruct_signed(BatchMagnitudeBounds::Uniform(&bound), &mut budget).unwrap();
+assert_eq!(values[0].try_to_i128(), Some(-8));
+assert_eq!(values[1].try_to_i128(), Some(11));
+crt.verify_signed(&values, BatchMagnitudeBounds::Uniform(&bound), &mut budget).unwrap();
+```
+
 ## In development: finite tree-metric certificates
 
 The optional tree-metric recognizer returns an exact half-tick weighted

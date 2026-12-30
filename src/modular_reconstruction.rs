@@ -5,9 +5,14 @@ use std::{cmp::Ordering, error, fmt, mem::size_of};
 use crate::bigint::{BigInt, BigIntBudget, BigIntError};
 use crate::explicit::{PrimeField, PrimeFieldError};
 
+mod batch;
 mod determinant;
 mod rectangular_solve;
 mod square_solve;
+pub use batch::{
+    BatchMagnitudeBounds, BatchReconstructionError, ModularBatchReconstruction,
+    PrimeBatchCongruence,
+};
 pub use determinant::{
     DeterminantReconstruction, DeterminantReconstructionError, DeterminantReconstructionLimits,
     LaplacianMinorDeterminantError,

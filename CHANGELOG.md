@@ -18,6 +18,15 @@
   check a nonsingular field and integer multiply-back (#283). No change to
   existing rational or fraction-free dispatch.
 
+
+- Opt-in shared-modulus batched signed integer CRT (#289), with complete
+  prime observation vectors, checked transactional updates, uniform or
+  coordinatewise magnitude bounds and independent replay. A reproducible
+  wide integer tensor contraction consumes one block, and exact independent
+  CRT fixtures audit every prefix. Existing scalar APIs and dispatch remain
+  unchanged.
+
+
 - Opt-in primitive row/column content extraction and checked factor replay
   for fraction-free rank and determinants (#275). Exact determinant
   reconstruction and cumulative budgets include all phases. No default

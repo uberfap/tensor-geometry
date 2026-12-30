@@ -171,6 +171,11 @@ jobs:
       - name: Validate modular reconstruction on Rust 1.85
         run: cargo +1.85.0 test --locked --release --test modular_reconstruction
       - run: cargo +1.85.0 run --locked --release --example modular_reconstruction
+      - name: Validate shared-modulus batched CRT on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --test modular_batch_reconstruction
+          cargo +1.85.0 run --locked --release --example modular_batch_reconstruction > batch-tensor.tsv
+      - run: python tools/modular_batch_oracle.py --check --check-tensor batch-tensor.tsv
       - name: Test checked Laplacian bounds and exact graph counts on Rust 1.85
         run: cargo +1.85.0 test --locked --release --example graph_spanning_trees --test laplacian_determinant_reconstruction
       - name: Export graph cofactor and reconstruction evidence
