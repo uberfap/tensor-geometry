@@ -875,7 +875,22 @@ pub fn solve_modular_rectangular_integer_system(
     let start_bytes = integer.bytes_used();
     let mut execution = ExecutionBudget::new(limits.execution);
     system.admit(&mut execution, integer)?;
-    if fields.len() > limits.max_primes {
+    validate_rectangular_fields(fields, limits.max_primes, &mut execution)?;
+    let mut result = solve_rectangular_numeric(system, fields, limits, &mut execution, integer)?;
+    let (requested_bytes, execution_work) = execution.usage();
+    result.execution_work = execution_work;
+    result.requested_bytes = requested_bytes;
+    result.arithmetic_work = integer.work_used() - start_work;
+    result.arithmetic_requested_bytes = integer.bytes_used() - start_bytes;
+    Ok(result)
+}
+
+pub(super) fn validate_rectangular_fields(
+    fields: &[PrimeField],
+    max_primes: usize,
+    execution: &mut ExecutionBudget,
+) -> Result<()> {
+    if fields.len() > max_primes {
         return Err(SolveError::TooManyPrimes);
     }
     execution.entries(fields.len())?;
@@ -885,6 +900,21 @@ pub fn solve_modular_rectangular_integer_system(
             return Err(SolveError::DuplicatePrime(field.modulus()));
         }
     }
+    Ok(())
+}
+
+// Internal numeric phase for a checked integer matrix and admitted fields.
+// Rational row clearing can reuse the same mutable execution budget.
+pub(super) fn solve_rectangular_numeric(
+    system: ModularRectangularSystem<'_>,
+    fields: &[PrimeField],
+    limits: ModularRectangularSolveLimits,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<ModularRectangularSolve> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let (start_execution_bytes, start_execution_work) = execution.usage();
     execution.work(system.coefficient.len())?;
     let zero = system.coefficient.iter().all(BigInt::is_zero);
     let (certified, discovery_fields_examined, certification_attempts) = if zero {
@@ -896,7 +926,7 @@ pub fn solve_modular_rectangular_integer_system(
             nonsingular_field: None,
             inconsistent_rows: Vec::new(),
         };
-        witness.inconsistent_rows = replay(system, &witness, &mut execution, integer)?;
+        witness.inconsistent_rows = replay(system, &witness, execution, integer)?;
         (
             CertifiedProfile {
                 witness,
@@ -907,7 +937,7 @@ pub fn solve_modular_rectangular_integer_system(
             1,
         )
     } else {
-        discover_and_certify(system, fields, limits, &mut execution, integer)?
+        discover_and_certify(system, fields, limits, execution, integer)?
     };
     let (requested_bytes, execution_work) = execution.usage();
     Ok(ModularRectangularSolve {
@@ -916,8 +946,8 @@ pub fn solve_modular_rectangular_integer_system(
         certification_attempts,
         reconstruction_fields: certified.reconstruction_fields,
         skipped_fields: certified.skipped_fields,
-        execution_work,
-        requested_bytes,
+        execution_work: execution_work - start_execution_work,
+        requested_bytes: requested_bytes - start_execution_bytes,
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })

@@ -7,8 +7,10 @@ use crate::explicit::{PrimeField, PrimeFieldError};
 
 mod batch;
 mod determinant;
+mod rational_rectangular;
 mod rectangular_solve;
 mod square_solve;
+pub use crate::rational_scale::RationalScaleError;
 pub use batch::{
     BatchMagnitudeBounds, BatchReconstructionError, ModularBatchReconstruction,
     PrimeBatchCongruence,
@@ -16,6 +18,10 @@ pub use batch::{
 pub use determinant::{
     DeterminantReconstruction, DeterminantReconstructionError, DeterminantReconstructionLimits,
     LaplacianMinorDeterminantError,
+};
+pub use rational_rectangular::{
+    ModularRationalRectangularError, ModularRationalRectangularSolve,
+    ModularRationalRectangularSystem, solve_modular_rational_rectangular_system,
 };
 pub use rectangular_solve::{
     ModularAffineSolutions, ModularRankDiscovery, ModularRectangularSolution,
