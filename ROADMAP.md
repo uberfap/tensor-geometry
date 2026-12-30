@@ -160,7 +160,12 @@ independent replay. See [the development guide](docs/modular-batch-reconstructio
 The paired and network contraction engines retain their existing dispatch;
 a checked application example reconstructs a wide integer network output
 using internally derived prime-field observations and an explicit bound.
-An automatic arbitrary network reconstruction API is separate future work.
+Issue [#291](https://github.com/uberfap/tensor-geometry/issues/291)
+integrates that batch into exact determinant/Cramer block solving and
+adds opt-in certified wide integer network execution in both dense and
+sparse storage. See the [development guide](docs/modular-integer-network.md).
+Automatic field generation, automatic arithmetic dispatch, and
+value-aware sparse schedule selection remain separate future work.
 
 ## Later directions
 

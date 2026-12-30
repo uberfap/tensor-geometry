@@ -4,6 +4,14 @@
 
 ### Added
 
+- Integrated batched determinant/Cramer reconstruction into the opt-in
+  square and rectangular modular integer solvers. Added certified exact
+  dense and sparse integer tensor-network reconstruction and independent
+  trusted-input replay (#291), with global oriented magnitude bounds,
+  strict prime-prefix preflight and proved sparse support union. Physical
+  contraction axes are compiled once and resource accounting is cumulative.
+  No version, default dispatch, unsafe Rust or dependency changes.
+
 - Opt-in modular rectangular integer rank, full kernel and affine block
   solving using nonsingular pivot minors and exact all-row span replay
   (#285). Bounded explicit materialization preserves original variable

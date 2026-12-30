@@ -163,6 +163,48 @@ assert_eq!(values[1].try_to_i128(), Some(11));
 crt.verify_signed(&values, BatchMagnitudeBounds::Uniform(&bound), &mut budget).unwrap();
 ```
 
+## In development: certified dense and sparse integer CRT networks
+
+The integrated opt-in integer network APIs evaluate exact prime-field
+contractions internally and reconstruct all output coordinates beyond
+fixed-width arithmetic. A global bound derived from the exact factors
+and strict CRT uniqueness certify the result. Sparse output support is
+the union of the complete prime supports, so omitted coordinates are
+proved zero without densifying huge ambient shapes. Both APIs have
+independent trusted-input verifiers and cumulative resource limits.
+See the [development guide](docs/modular-integer-network.md),
+[dense example](examples/modular_integer_network.rs) and
+[sparse example](examples/modular_sparse_integer_network.rs).
+
+```rust
+use tensor_geometry::bigint::{BigInt, BigIntBudget, BigIntLimits};
+use tensor_geometry::explicit::PrimeField;
+use tensor_geometry::network_execute::{
+    DenseNetworkOrder, LabeledIntegerTensor, ModularIntegerNetworkLimits,
+    execute_modular_integer_dense_network, verify_modular_integer_dense_network,
+};
+use tensor_geometry::network_plan::NetworkIndex;
+
+let mut budget = BigIntBudget::new(BigIntLimits::default());
+let a: Vec<_> = [2, -3].into_iter()
+    .map(|x| BigInt::from_i128(x, &mut budget).unwrap()).collect();
+let b: Vec<_> = [7, 5].into_iter()
+    .map(|x| BigInt::from_i128(x, &mut budget).unwrap()).collect();
+let indices = [NetworkIndex { label: 0, cardinality: 2 }];
+let factors = [
+    LabeledIntegerTensor { labels: &[0], extents: &[2], entries: &a },
+    LabeledIntegerTensor { labels: &[0], extents: &[2], entries: &b },
+];
+let limits = ModularIntegerNetworkLimits::default();
+let fields = [PrimeField::new(101).unwrap()];
+let result = execute_modular_integer_dense_network(
+    &indices, &factors, DenseNetworkOrder::Greedy, &fields, limits, &mut budget,
+).unwrap();
+assert!(result.output_extents.is_empty()); // scalar
+assert_eq!(result.entries[0].try_to_i128(), Some(-1));
+verify_modular_integer_dense_network(&indices, &factors, &result, limits, &mut budget).unwrap();
+```
+
 ## In development: finite tree-metric certificates
 
 The optional tree-metric recognizer returns an exact half-tick weighted

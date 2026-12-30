@@ -97,3 +97,12 @@ the shared modulus product and inverse over a fixed output-coordinate
 block. The existing scalar CRT primitive and determinant dispatch are
 unchanged. See the independent wide tensor-output verification and
 comparison with repeated scalar accumulators in that guide.
+
+
+## Integrated integer tensor networks (development)
+
+The [certified dense and sparse integer network APIs](modular-integer-network.md)
+derive a trusted magnitude bound from the exact factors, evaluate and verify
+complete prime-field output blocks internally, and reconstruct using the
+strict uniqueness threshold. The [square solver](modular-square-solve.md)
+also shares one CRT batch across determinant and Cramer numerators.

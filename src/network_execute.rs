@@ -1,9 +1,11 @@
 //! Execute checked networks of labeled dense or sparse integral tensors.
 //!
-//! Both entry points use the pairwise label conventions of
-//! [`crate::network_plan`] and reuse the exact contraction kernel for
-//! their storage. Every materialized intermediate coefficient must fit
-//! `i64`, even when another order would give a representable result.
+//! Entry points use the pairwise label conventions of [`crate::network_plan`]
+//! and checked contraction kernels. In the fixed-width signed entry points
+//! every materialized intermediate coefficient must fit `i64`, even when
+//! another order would give a representable result. The separate opt-in
+//! modular integer entry points reconstruct signed arbitrary-precision
+//! outputs from internally evaluated prime fields.
 
 mod big_rational;
 mod modular_integer;

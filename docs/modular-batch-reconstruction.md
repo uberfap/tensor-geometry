@@ -1,8 +1,10 @@
 # Shared-modulus exact signed block reconstruction
 
 Development API, issue #289. Existing scalar
-[modular reconstruction](modular-reconstruction.md), determinants and
-tensor execution dispatch remain unchanged.
+[modular reconstruction](modular-reconstruction.md) and existing
+default dispatch remain unchanged. The opt-in square/rectangular block
+solver and the new [integer network reconstruction](modular-integer-network.md)
+reuse this batch.
 
 ## Algorithm and correctness
 
@@ -105,8 +107,8 @@ check malformed and duplicate observations, ambiguous bounds,
 independent verification, exact one-short work/byte rollback and parity
 with existing scalar reconstruction.
 
-Future integration can reuse this batch in wide determinant-scaled
-square solves, higher-dimensional output contractions, and sparse
-tensor output reconstruction. This does not claim that finite samples
+The [square solver](modular-square-solve.md) now reuses the batch for
+determinant and Cramer coordinates. The [certified integer network APIs](modular-integer-network.md)
+reuse it for internally evaluated dense and sparse tensor output. This does not claim that finite samples
 certify an unknown magnitude bound or that an arbitrary prime execution
 was correct merely because its residues are mutually consistent.
