@@ -14,6 +14,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("--benchmark") {
         return benchmark();
     }
+    worked_example()
+}
+fn worked_example() -> Result<(), Box<dyn std::error::Error>> {
     let mut budget = BigIntBudget::new(BigIntLimits::default());
     let a = [
         BigRational::from_i128(2, 3, &mut budget)?,
@@ -44,10 +47,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &labels,
         &factors,
         SparseNetworkOrder::Greedy,
-        &[PrimeField::new(17)?],
+        // Primitive factors [1, -2] and [2, 3] have global bound 9,
+        // so strict signed reconstruction requires M > 18.
+        &[PrimeField::new(19)?],
         l,
         &mut budget,
     )?;
+    assert_eq!(r.numerator.magnitude_bound.try_to_i128(), Some(9));
+    assert_eq!(r.numerator.modulus_product.try_to_i128(), Some(19));
     verify_modular_rational_network(&labels, &factors, &r, l, &mut budget)?;
     let v = materialize_modular_rational_network(&r, Limits::default(), &mut budget)?;
     assert_eq!(v.entries[0].1, BigRational::from_i128(-8, 1, &mut budget)?);
@@ -123,4 +130,14 @@ fn benchmark() -> Result<(), Box<dyn std::error::Error>> {
         elapsed.as_micros()
     );
     Ok(())
+}
+
+#[test]
+fn worked_scalar_example_has_sufficient_crt_precision() -> Result<(), Box<dyn std::error::Error>> {
+    worked_example()
+}
+
+#[test]
+fn benchmark_output_matches_exact_scaled_coordinates() -> Result<(), Box<dyn std::error::Error>> {
+    benchmark()
 }

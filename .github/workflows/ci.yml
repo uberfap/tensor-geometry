@@ -196,6 +196,10 @@ jobs:
           cargo +1.85.0 run --locked --release --example modular_rectangular_solve -- --oracle-proof-driven > rectangular-proof-evidence.tsv
       - run: python tools/modular_rectangular_oracle.py --check --check-rust rectangular-evidence.tsv
       - run: python tools/modular_rectangular_oracle.py --check-rust rectangular-proof-evidence.tsv
+      - name: Run exact mixed rational CRT worked example on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --example modular_rational_network
+          cargo +1.85.0 run --locked --release --example modular_rational_network
       - run: python tools/modular_reconstruction_oracle.py --check
       - name: Validate exact rank certificates on Rust 1.85
         run: cargo +1.85.0 test --locked --release --test rank_certificate

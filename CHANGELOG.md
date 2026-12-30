@@ -8,9 +8,12 @@ Stable promotion of the source-identical integrated review candidate
 [exact Linux and Windows CI](https://github.com/uberfap/tensor-geometry/actions/runs/52696299160),
 1,392 local stable debug/release tests and doctests, 83 optimized Rust
 1.85 targeted tests, full payload verification and independent fresh
-consumer checks. Only version and release documentation change in
-this stable promotion; no Rust source, tests, examples, or workflow
-changes. The review candidate was not published as a prerelease.
+consumer checks. The core library source and existing test fixtures
+are unchanged. Stable release preparation corrects the mixed rational
+network worked example's insufficient CRT prime (19 > 2 × 9), adds
+an actual runtime regression and executes that example in the existing
+MSRV CI lane. No production API or algorithm changed. The review
+candidate was not published as a prerelease.
 
 Combines the nine engineering increments already on main
 `7e6c5210262a71ad2abc6225c622ee22f7425a22`

@@ -114,10 +114,12 @@ and is included in 0.15.0.
 
 ## 0.15.0: certified CRT, exact elimination and metric certificates
 
-The stable promotion retains the exact Rust source, tests and runnable
-examples of [review candidate #298](https://github.com/uberfap/tensor-geometry/pull/298),
+The stable promotion retains the exact core Rust source and existing
+tests of [review candidate #298](https://github.com/uberfap/tensor-geometry/pull/298),
 `08a5366a5b78515edc5a511b4dc77897bb23b788`, which passed
 [Linux and Windows CI](https://github.com/uberfap/tensor-geometry/actions/runs/52696299160).
+The mixed rational network worked example has corrected prime precision
+and an explicit runtime regression in the existing MSRV CI lane.
 The scope integrates the nine engineering increments already on main
 `7e6c5210262a71ad2abc6225c622ee22f7425a22` plus the reviewed modular
 research and provenance drafts listed below. The stable version has its
