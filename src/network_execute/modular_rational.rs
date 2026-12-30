@@ -1,8 +1,11 @@
 //! Exact mixed-storage rational networks through primitive integer CRT.
 use super::{
     LabeledSparseIntegerTensor, ModularIntegerNetworkError, ModularSparseIntegerNetworkExecution,
-    ModularSparseIntegerNetworkLimits, SparseNetworkOrder, execute_modular_integer_sparse_network,
-    verify_modular_integer_sparse_network,
+    ModularSparseIntegerNetworkLimits, SparseNetworkOrder,
+    modular_integer::{
+        Prepared, execute_sparse_numeric, prepare_sparse_geometry, validate_fields,
+        verify_sparse_numeric,
+    },
 };
 use crate::{
     big_rational::BigRational,
@@ -350,11 +353,10 @@ struct Cleared<'a> {
 }
 fn clear_inputs<'a>(
     inputs: &[LabeledExactTensor<'a>],
-    limits: ModularSparseIntegerNetworkLimits,
+    counts: Vec<usize>,
     budget: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
 ) -> Result<Cleared<'a>> {
-    let counts = admit_inputs(inputs, limits, budget, integer)?;
     let mut factors = budget.reserve(inputs.len())?;
     let mut scales = budget.reserve(inputs.len())?;
     budget.work(inputs.len())?;
@@ -430,13 +432,30 @@ fn labeled_cleared<'a>(
     }));
     Ok(labeled)
 }
-fn remaining_limits(
-    mut limits: ModularSparseIntegerNetworkLimits,
-    used: (usize, usize),
-) -> ModularSparseIntegerNetworkLimits {
-    limits.network.execution.max_bytes -= used.0;
-    limits.network.execution.max_work -= used.1;
-    limits
+fn prepare_mixed(
+    indices: &[NetworkIndex],
+    inputs: &[LabeledExactTensor<'_>],
+    order: SparseNetworkOrder<'_>,
+    fields: &[PrimeField],
+    limits: ModularSparseIntegerNetworkLimits,
+    budget: &mut ExecutionBudget,
+    integer: &BigIntBudget,
+) -> Result<(Vec<usize>, Prepared)> {
+    let counts = admit_inputs(inputs, limits, budget, integer)?;
+    budget.work(inputs.len())?;
+    let mut labels = budget.reserve(inputs.len())?;
+    labels.extend(inputs.iter().map(|x| x.labels));
+    let prepared = prepare_sparse_geometry(
+        indices,
+        &labels,
+        inputs.iter().map(|x| (x.labels, x.extents)),
+        order,
+        limits,
+        budget,
+        counts.contains(&0),
+    )?;
+    validate_fields(fields, limits.max_primes, budget)?;
+    Ok((counts, prepared))
 }
 
 /// Reconstruct an exact mixed-storage rational network without multiplying
@@ -446,7 +465,8 @@ fn remaining_limits(
 /// and its scales are positive exact rationals. A dense input is scanned
 /// and converted to sparse nonzeros, never causing sparse inputs or outputs
 /// to densify. Clearing and numeric computation share cumulative explicit
-/// and integer limits (the integer core receives only remaining limits).
+/// and integer limits. Geometry and fields are checked before clearing;
+/// the compiled topology and same mutable budget feed the numeric core.
 pub fn execute_modular_rational_network(
     indices: &[NetworkIndex],
     inputs: &[LabeledExactTensor<'_>],
@@ -458,20 +478,12 @@ pub fn execute_modular_rational_network(
     let start_work = integer.work_used();
     let start_bytes = integer.bytes_used();
     let mut budget = ExecutionBudget::new(limits.network.execution);
-    let cleared = clear_inputs(inputs, limits, &mut budget, integer)?;
+    let (counts, prepared) =
+        prepare_mixed(indices, inputs, order, fields, limits, &mut budget, integer)?;
+    let cleared = clear_inputs(inputs, counts, &mut budget, integer)?;
     let labeled = labeled_cleared(inputs, &cleared, &mut budget)?;
-    let used = budget.usage();
-    let numerator = execute_modular_integer_sparse_network(
-        indices,
-        &labeled,
-        order,
-        fields,
-        remaining_limits(limits, used),
-        integer,
-    )?;
-    // Both subcalls fit the original cap, so these sums cannot overflow.
-    let requested_bytes = used.0 + numerator.requested_bytes;
-    let execution_work = used.1 + numerator.execution_work;
+    let numerator = execute_sparse_numeric(&labeled, prepared, fields, &mut budget, integer)?;
+    let (requested_bytes, execution_work) = budget.usage();
     Ok(ModularRationalNetworkExecution {
         numerator,
         scales: cleared.scales,
@@ -505,7 +517,16 @@ pub fn verify_modular_rational_network(
             actual: candidate.scales.len(),
         });
     }
-    let cleared = clear_inputs(inputs, limits, &mut budget, integer)?;
+    let (counts, prepared) = prepare_mixed(
+        indices,
+        inputs,
+        SparseNetworkOrder::Plan(&candidate.numerator.plan),
+        &candidate.numerator.accepted_fields,
+        limits,
+        &mut budget,
+        integer,
+    )?;
+    let cleared = clear_inputs(inputs, counts, &mut budget, integer)?;
     budget.work(inputs.len())?;
     for (factor, (actual, expected)) in candidate.scales.iter().zip(&cleared.scales).enumerate() {
         // BigRational is canonical; two bounded integer component
@@ -524,18 +545,18 @@ pub fn verify_modular_rational_network(
         }
     }
     let labeled = labeled_cleared(inputs, &cleared, &mut budget)?;
-    let used = budget.usage();
-    let replay = verify_modular_integer_sparse_network(
-        indices,
+    let replay = verify_sparse_numeric(
         &labeled,
+        &prepared,
         &candidate.numerator,
-        remaining_limits(limits, used),
+        &mut budget,
         integer,
     )?;
+    let (requested_bytes, execution_work) = budget.usage();
     Ok(ModularRationalNetworkVerification {
         multiplied_pairs: replay.multiplied_pairs,
-        execution_work: used.1 + replay.execution_work,
-        requested_bytes: used.0 + replay.requested_bytes,
+        execution_work,
+        requested_bytes,
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })

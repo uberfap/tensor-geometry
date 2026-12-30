@@ -413,3 +413,49 @@ fn materializing_empty_support_needs_no_scale_arithmetic_after_admission() {
         ModularRationalNetworkError::Scale(RationalScaleError::NonpositiveScale)
     );
 }
+
+#[test]
+fn topology_and_all_fields_are_admitted_before_big_denominator_clearing() {
+    use tensor_geometry::network_execute::{
+        ModularIntegerNetworkError, ModularRationalNetworkError as E, PrimeNetworkError,
+    };
+    use tensor_geometry::network_plan::NetworkPlanError;
+    // Each denominator fits one limb, but their LCM does not.
+    let a = rats(&[(1, 65537), (1, 65539)]);
+    let input = [LabeledExactTensor {
+        labels: &[1],
+        extents: &[2],
+        entries: ExactNetworkEntries::DenseRational(&a),
+    }];
+    let tiny = BigIntLimits {
+        max_limbs: 1,
+        ..BigIntLimits::default()
+    };
+    let run = |indices: &[NetworkIndex], fields: &[PrimeField]| {
+        execute_modular_rational_network(
+            indices,
+            &input,
+            SparseNetworkOrder::Greedy,
+            fields,
+            ModularSparseIntegerNetworkLimits::default(),
+            &mut BigIntBudget::new(tiny),
+        )
+    };
+    assert_eq!(
+        run(&[], &[]).unwrap_err(),
+        E::Network(ModularIntegerNetworkError::Prime(
+            PrimeNetworkError::Planning(NetworkPlanError::UnknownIndex {
+                tensor: 0,
+                label: 1
+            })
+        ))
+    );
+    let indices = [NetworkIndex {
+        label: 1,
+        cardinality: 2,
+    }];
+    assert_eq!(
+        run(&indices, &[field(5), field(5)]).unwrap_err(),
+        E::Network(ModularIntegerNetworkError::DuplicatePrime(5))
+    );
+}

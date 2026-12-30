@@ -157,9 +157,31 @@ fn prepare_sparse(
         zero_factor |= input.entries.is_empty();
         labels.push(input.labels);
     }
-    let plan = checked_plan(
+    prepare_sparse_geometry(
         indices,
         &labels,
+        inputs.iter().map(|x| (x.labels, x.extents)),
+        order,
+        limits,
+        budget,
+        zero_factor,
+    )
+}
+
+/// Internal topology and shape compilation after all borrowed operand
+/// shapes and coefficient representations have been admitted.
+pub(in crate::network_execute) fn prepare_sparse_geometry<'a>(
+    indices: &[NetworkIndex],
+    labels: &[&[usize]],
+    geometry: impl Iterator<Item = (&'a [usize], &'a [usize])>,
+    order: SparseNetworkOrder<'_>,
+    limits: ModularSparseIntegerNetworkLimits,
+    budget: &mut ExecutionBudget,
+    zero_factor: bool,
+) -> Result<Prepared> {
+    let plan = checked_plan(
+        indices,
+        labels,
         order,
         limits.network.planning,
         budget,
@@ -167,7 +189,7 @@ fn prepare_sparse(
     )?;
     bind_extents(
         indices,
-        inputs.iter().map(|x| (x.labels, x.extents)),
+        geometry,
         budget,
         ModularIntegerNetworkError::PlanMismatch,
         |tensor, axis, label, expected, actual| {
@@ -181,7 +203,7 @@ fn prepare_sparse(
             .into()
         },
     )?;
-    let compiled = compile_schedule(&labels, &plan, budget)?;
+    let compiled = compile_schedule(labels, &plan, budget)?;
     budget.work(plan.steps.len())?;
     for (step, report) in plan.steps.iter().enumerate() {
         if usize::try_from(report.output_entries).is_err() {
@@ -470,21 +492,43 @@ pub fn execute_modular_integer_sparse_network(
     let mut budget = ExecutionBudget::new(limits.network.execution);
     let prepared = prepare_sparse(indices, inputs, order, limits, &mut budget, integer)?;
     validate_fields(fields, limits.max_primes, &mut budget)?;
-    let bound = sparse_bound(&prepared, inputs, &mut budget, integer)?;
+    let mut result = execute_sparse_numeric(inputs, prepared, fields, &mut budget, integer)?;
+    let (requested_bytes, execution_work) = budget.usage();
+    result.execution_work = execution_work;
+    result.requested_bytes = requested_bytes;
+    result.arithmetic_work = integer.work_used() - start_work;
+    result.arithmetic_requested_bytes = integer.bytes_used() - start_bytes;
+    Ok(result)
+}
+
+/// Internal numeric phase: the caller supplies the compiled geometry and
+/// a distinct admitted field list, all from trusted checked inputs. Reports
+/// only the additional numeric work, preserving the caller's full budget.
+pub(in crate::network_execute) fn execute_sparse_numeric(
+    inputs: &[LabeledSparseIntegerTensor<'_>],
+    prepared: Prepared,
+    fields: &[PrimeField],
+    budget: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<ModularSparseIntegerNetworkExecution> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let (start_execution_bytes, start_execution_work) = budget.usage();
+    let bound = sparse_bound(&prepared, inputs, budget, integer)?;
     let threshold = bound.checked_mul_u64(2, integer)?;
-    let (passes, modulus_product) = sufficient_prefix(fields, &threshold, &mut budget, integer)?;
+    let (passes, modulus_product) = sufficient_prefix(fields, &threshold, budget, integer)?;
     let mut support = Vec::new();
     let mut observed = budget.reserve(passes)?;
     let mut multiplied_pairs = 0u128;
     for &field in &fields[..passes] {
-        let (output, products) = evaluate(inputs, &prepared, field, &mut budget, integer)?;
+        let (output, products) = evaluate(inputs, &prepared, field, budget, integer)?;
         multiplied_pairs = multiplied_pairs
             .checked_add(products)
             .ok_or(TensorError::LimitExceeded(Resource::Work))?;
         if output.shape().extents() != prepared.extents {
             return Err(ModularIntegerNetworkError::PlanMismatch);
         }
-        support = merge_support(support, output.entries(), &mut budget)?;
+        support = merge_support(support, output.entries(), budget)?;
         observed.push(output);
     }
     // Empty support means every output integer is zero: either a proved
@@ -495,7 +539,7 @@ pub fn execute_modular_integer_sparse_network(
         let mut batch = ModularBatchReconstruction::new(support.len(), passes, integer)?;
         let mut residues = budget.reserve(support.len())?;
         for output in observed {
-            align_into(&support, output.entries(), &mut residues, &mut budget)?;
+            align_into(&support, output.entries(), &mut residues, budget)?;
             batch.add_prime(output.field(), &residues, integer)?;
         }
         if *batch.modulus_product() != modulus_product {
@@ -520,8 +564,8 @@ pub fn execute_modular_integer_sparse_network(
         modulus_product,
         accepted_fields,
         multiplied_pairs,
-        execution_work,
-        requested_bytes,
+        execution_work: execution_work - start_execution_work,
+        requested_bytes: requested_bytes - start_execution_bytes,
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })
@@ -606,11 +650,32 @@ pub fn verify_modular_integer_sparse_network(
         integer,
     )?;
     validate_fields(&candidate.accepted_fields, limits.max_primes, &mut budget)?;
+    let mut result = verify_sparse_numeric(inputs, &prepared, candidate, &mut budget, integer)?;
+    let (requested_bytes, execution_work) = budget.usage();
+    result.execution_work = execution_work;
+    result.requested_bytes = requested_bytes;
+    result.arithmetic_work = integer.work_used() - start_work;
+    result.arithmetic_requested_bytes = integer.bytes_used() - start_bytes;
+    Ok(result)
+}
+
+/// Internal independent numeric replay after geometry and fields have been
+/// admitted from the exact trusted operands and candidate plan.
+pub(in crate::network_execute) fn verify_sparse_numeric(
+    inputs: &[LabeledSparseIntegerTensor<'_>],
+    prepared: &Prepared,
+    candidate: &ModularSparseIntegerNetworkExecution,
+    budget: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<ModularSparseIntegerNetworkVerification> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let (start_execution_bytes, start_execution_work) = budget.usage();
     if prepared.extents != candidate.output_extents {
         return Err(ModularIntegerNetworkError::OutputShapeMismatch);
     }
-    sparse_admission(&candidate.entries, prepared.volume, &mut budget, integer)?;
-    let bound = sparse_bound(&prepared, inputs, &mut budget, integer)?;
+    sparse_admission(&candidate.entries, prepared.volume, budget, integer)?;
+    let bound = sparse_bound(prepared, inputs, budget, integer)?;
     if bound.checked_cmp(&candidate.magnitude_bound, integer)? != Ordering::Equal {
         return Err(ModularIntegerNetworkError::MagnitudeBoundMismatch);
     }
@@ -635,7 +700,7 @@ pub fn verify_modular_integer_sparse_network(
     }
     let mut multiplied_pairs = 0u128;
     for &field in &candidate.accepted_fields {
-        let (output, products) = evaluate(inputs, &prepared, field, &mut budget, integer)?;
+        let (output, products) = evaluate(inputs, prepared, field, budget, integer)?;
         multiplied_pairs = multiplied_pairs
             .checked_add(products)
             .ok_or(TensorError::LimitExceeded(Resource::Work))?;
@@ -646,15 +711,15 @@ pub fn verify_modular_integer_sparse_network(
             &candidate.entries,
             output.entries(),
             field.modulus(),
-            &mut budget,
+            budget,
             integer,
         )?;
     }
     let (requested_bytes, execution_work) = budget.usage();
     Ok(ModularSparseIntegerNetworkVerification {
         multiplied_pairs,
-        execution_work,
-        requested_bytes,
+        execution_work: execution_work - start_execution_work,
+        requested_bytes: requested_bytes - start_execution_bytes,
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })

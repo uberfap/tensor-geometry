@@ -6,6 +6,7 @@ pub use sparse::{
     ModularSparseIntegerNetworkLimits, ModularSparseIntegerNetworkVerification,
     execute_modular_integer_sparse_network, verify_modular_integer_sparse_network,
 };
+pub(super) use sparse::{execute_sparse_numeric, prepare_sparse_geometry, verify_sparse_numeric};
 
 use std::{borrow::Cow, cmp::Ordering, error, fmt};
 
@@ -177,7 +178,7 @@ impl error::Error for ModularIntegerNetworkError {
 
 type Result<T> = std::result::Result<T, ModularIntegerNetworkError>;
 
-struct Prepared {
+pub(super) struct Prepared {
     plan: NetworkPlan,
     extents: Vec<usize>,
     volume: usize,
@@ -525,7 +526,7 @@ fn oriented_bound(
     Ok(bound)
 }
 
-fn validate_fields(
+pub(super) fn validate_fields(
     fields: &[PrimeField],
     limit: usize,
     budget: &mut ExecutionBudget,
