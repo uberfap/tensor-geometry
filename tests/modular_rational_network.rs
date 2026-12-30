@@ -160,3 +160,36 @@ fn zero_shortcut_still_checks_every_mixed_input() {
         .is_err()
     );
 }
+
+#[test]
+fn raw_content_before_clearing_avoids_transient_limb_overflow() {
+    // The true primitive coefficients [5,3], denominators 3/5 and content
+    // 2^31 fit one limb. Naive LCM-cleared coefficients 5*2^31 and
+    // 3*2^31 do not. Dividing the raw content first is exact.
+    let a = rats(&[(1i128 << 31, 3), (1i128 << 31, 5)]);
+    let inputs = [LabeledExactTensor {
+        labels: &[7],
+        extents: &[2],
+        entries: ExactNetworkEntries::DenseRational(&a),
+    }];
+    let labels = [NetworkIndex {
+        label: 7,
+        cardinality: 2,
+    }];
+    let mut tiny = BigIntBudget::new(BigIntLimits {
+        max_limbs: 1,
+        ..BigIntLimits::default()
+    });
+    let result = execute_modular_rational_network(
+        &labels,
+        &inputs,
+        SparseNetworkOrder::Greedy,
+        &[field(11)],
+        ModularSparseIntegerNetworkLimits::default(),
+        &mut tiny,
+    )
+    .unwrap();
+    assert_eq!(result.numerator.entries, si(&[(0, 5), (1, 3)]));
+    assert_eq!(result.scales, rats(&[(1i128 << 31, 15)]));
+    assert_eq!(result.numerator.accepted_fields, [field(11)]);
+}

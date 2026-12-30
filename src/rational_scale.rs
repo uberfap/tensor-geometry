@@ -122,6 +122,27 @@ pub(crate) fn clear_rational(
     Ok(value.numerator().checked_mul(&factor, budget)?)
 }
 
+/// Clear after dividing the raw numerator by its exact common content.
+/// This avoids ever constructing the potentially much larger unnormalized
+/// cleared coefficient.
+pub(crate) fn primitive_rational_coefficient(
+    value: &BigRational,
+    lcm: &BigInt,
+    content: &BigInt,
+    budget: &mut BigIntBudget,
+) -> Result<BigInt> {
+    admit_rational(value, budget)?;
+    let numerator = exact_quotient(value.numerator(), content, budget)?;
+    let factor = exact_quotient(lcm, value.denominator(), budget)?;
+    if factor.is_zero() || factor.is_negative() {
+        return Err(RationalScaleError::NonpositiveScale);
+    }
+    if factor.try_to_u64() == Some(1) {
+        return Ok(numerator);
+    }
+    Ok(numerator.checked_mul(&factor, budget)?)
+}
+
 /// Positive content of a nonzero signed integer collection; zero if the
 /// collection is entirely zero. Admit every coefficient even after the
 /// gcd is one, when no further gcd calculation is needed.

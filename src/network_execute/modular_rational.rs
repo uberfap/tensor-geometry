@@ -9,8 +9,8 @@ use crate::{
     explicit::{Error as TensorError, ExecutionBudget, PrimeField},
     network_plan::{NetworkIndex, NetworkPlanError},
     rational_scale::{
-        RationalScaleError, admit_rational, clear_rational, exact_quotient, integer_content,
-        rational_lcm,
+        RationalScaleError, admit_rational, exact_quotient, integer_content,
+        primitive_rational_coefficient, rational_lcm,
     },
 };
 use std::{error, fmt};
@@ -286,23 +286,26 @@ fn primitive_integer<'a>(
 }
 fn primitive_rational<'a>(
     all: impl Iterator<Item = &'a BigRational>,
-    nonzero: impl Iterator<Item = (usize, &'a BigRational)>,
+    nonzero: impl Iterator<Item = (usize, &'a BigRational)> + Clone,
     count: usize,
     budget: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
 ) -> Result<(ClearedStorage<'a>, BigRational)> {
+    // For reduced fractions n_j/d_j with L=lcm(d_j), the gcd of
+    // n_j*(L/d_j) equals gcd(n_j). For p|L, a denominator with
+    // maximal p-valuation has a p-unit numerator, proving both gcd
+    // valuations zero; for p not dividing L, multiplying by L/d_j
+    // leaves every numerator valuation unchanged. Thus divide content
+    // first rather than allocating oversized cleared integers.
+    let content = integer_content(nonzero.clone().map(|(_, x)| x.numerator()), integer)?;
     let lcm = rational_lcm(all, integer)?;
     budget.work(count)?;
     let mut cleared = budget.reserve(count)?;
     for (i, x) in nonzero {
-        cleared.push((i, clear_rational(x, &lcm, integer)?));
-    }
-    let content = integer_content(cleared.iter().map(|(_, x)| x), integer)?;
-    if content.try_to_u64() != Some(1) {
-        budget.work(count)?;
-        for (_, x) in &mut cleared {
-            *x = exact_quotient(x, &content, integer)?;
-        }
+        cleared.push((
+            i,
+            primitive_rational_coefficient(x, &lcm, &content, integer)?,
+        ));
     }
     let scale = BigRational::from_ratio(&content, &lcm, integer)?;
     Ok((ClearedStorage::Owned(cleared), scale))
@@ -334,13 +337,18 @@ fn clear_inputs<'a>(
     } else {
         for (input, count) in inputs.iter().zip(counts) {
             let (factor, scale) = match input.entries {
-                ExactNetworkEntries::DenseInteger(values) => primitive_integer(
-                    values.iter().enumerate().filter(|(_, v)| !v.is_zero()),
-                    None,
-                    count,
-                    budget,
-                    integer,
-                )?,
+                ExactNetworkEntries::DenseInteger(values) => {
+                    // Both filtered passes scan the full borrowed dense buffer,
+                    // including entries that are zero and never materialized.
+                    budget.loop_work(values.len(), 2)?;
+                    primitive_integer(
+                        values.iter().enumerate().filter(|(_, v)| !v.is_zero()),
+                        None,
+                        count,
+                        budget,
+                        integer,
+                    )?
+                }
                 ExactNetworkEntries::SparseInteger(values) => primitive_integer(
                     values.iter().map(|(i, v)| (*i, v)),
                     Some(values),
@@ -348,13 +356,16 @@ fn clear_inputs<'a>(
                     budget,
                     integer,
                 )?,
-                ExactNetworkEntries::DenseRational(values) => primitive_rational(
-                    values.iter(),
-                    values.iter().enumerate().filter(|(_, v)| !v.is_zero()),
-                    count,
-                    budget,
-                    integer,
-                )?,
+                ExactNetworkEntries::DenseRational(values) => {
+                    budget.loop_work(values.len(), 2)?;
+                    primitive_rational(
+                        values.iter(),
+                        values.iter().enumerate().filter(|(_, v)| !v.is_zero()),
+                        count,
+                        budget,
+                        integer,
+                    )?
+                }
                 ExactNetworkEntries::SparseRational(values) => primitive_rational(
                     values.iter().map(|(_, v)| v),
                     values.iter().map(|(i, v)| (*i, v)),
