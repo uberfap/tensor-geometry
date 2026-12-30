@@ -513,6 +513,7 @@ pub(super) fn solve_square_with_budget(
     let mut accepted = execution.reserve(fields.len())?;
     let mut skipped = execution.reserve(fields.len())?;
     let coordinates = rhs.len().checked_add(1).ok_or(Error::ShapeOverflow)?;
+    execution.entries(coordinates)?;
     let mut reconstruction = ModularBatchReconstruction::new(coordinates, fields.len(), integer)?;
     for &field in fields {
         execution.work(1)?;

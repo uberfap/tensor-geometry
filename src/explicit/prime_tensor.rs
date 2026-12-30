@@ -117,8 +117,16 @@ impl PrimeDenseTensor {
         entries: &[u64],
         limits: Limits,
     ) -> Result<Self, PrimeTensorError> {
-        let mut budget = Budget::new(limits);
-        let shape = Shape::checked(extents, &mut budget)?;
+        Self::new_budgeted(field, extents, entries, &mut Budget::new(limits))
+    }
+
+    pub(crate) fn new_budgeted(
+        field: PrimeField,
+        extents: &[usize],
+        entries: &[u64],
+        budget: &mut Budget,
+    ) -> Result<Self, PrimeTensorError> {
+        let shape = Shape::checked(extents, budget)?;
         if entries.len() != shape.volume() {
             return Err(Error::EntryCountMismatch {
                 expected: shape.volume(),

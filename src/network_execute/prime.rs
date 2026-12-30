@@ -155,7 +155,7 @@ pub fn execute_prime_sparse_network(
     )
 }
 
-trait Tensor: Sized {
+pub(super) trait Tensor: Sized {
     fn shape(&self) -> &Shape;
     fn field(&self) -> PrimeField;
     fn stored_count(&self) -> usize;
@@ -317,7 +317,28 @@ fn execute<T: Tensor>(
             }
         }
     }
-    let slots = count
+    let (tensor, multiplied_pairs) = execute_planned(inputs, &plan, &mut budget, multiplied_pairs)?;
+    let (requested_bytes, execution_work) = budget.usage();
+    Ok(PrimeNetworkExecution {
+        tensor,
+        plan,
+        multiplied_pairs,
+        execution_work,
+        requested_bytes,
+    })
+}
+
+/// Execute a prevalidated schedule in the caller's existing execution budget.
+/// The caller has already checked fields, label/extent admission, dense peak
+/// entries, and any cumulative scalar-operation limit.
+pub(super) fn execute_planned<T: Tensor>(
+    inputs: &[LabeledPrimeTensor<'_, T>],
+    plan: &NetworkPlan,
+    budget: &mut ExecutionBudget,
+    mut multiplied_pairs: u128,
+) -> Result<(T, u128), PrimeNetworkError> {
+    let slots = inputs
+        .len()
         .checked_add(plan.steps.len())
         .ok_or(TensorError::LimitExceeded(Resource::Bytes))?;
     budget.work(slots)?;
@@ -335,11 +356,11 @@ fn execute<T: Tensor>(
         let right = live[report.pair.right]
             .take()
             .ok_or(PrimeNetworkError::PlanMismatch)?;
-        let (pairs, output_labels) = paired_axes(&left.labels, &right.labels, &mut budget)?;
+        let (pairs, output_labels) = paired_axes(&left.labels, &right.labels, budget)?;
         let (tensor, joined) = left
             .tensor
             .get()
-            .contract(right.tensor.get(), &pairs, &mut budget)
+            .contract(right.tensor.get(), &pairs, budget)
             .map_err(|error| PrimeNetworkError::Contraction { step, error })?;
         if tensor.shape().volume() as u128 != report.output_entries {
             return Err(PrimeNetworkError::PlanMismatch);
@@ -363,18 +384,11 @@ fn execute<T: Tensor>(
             let permutation = canonical_permutation(
                 &out.labels,
                 &plan.output_labels,
-                &mut budget,
+                budget,
                 PrimeNetworkError::PlanMismatch,
             )?;
-            value.get().permute(&permutation, &mut budget)?
+            value.get().permute(&permutation, budget)?
         }
     };
-    let (requested_bytes, execution_work) = budget.usage();
-    Ok(PrimeNetworkExecution {
-        tensor,
-        plan,
-        multiplied_pairs,
-        execution_work,
-        requested_bytes,
-    })
+    Ok((tensor, multiplied_pairs))
 }

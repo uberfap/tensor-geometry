@@ -337,3 +337,31 @@ fn wide_negative_determinant_block_preserves_coordinate_order() {
     verify_modular_square_solution(n, &a, k, &b, &r.solution, Limits::default(), &mut budget())
         .unwrap();
 }
+
+#[test]
+fn determinant_batch_coordinates_obey_entry_limit_before_prime_loop() {
+    // All coefficients and RHS fit the individual shape cap, but the
+    // reconstruction block holds the determinant in addition to the RHS.
+    let a = integers("2");
+    let b = integers("1");
+    let e = solve_modular_square_integer_system(
+        1,
+        &a,
+        1,
+        &b,
+        &[],
+        ModularSquareSolveLimits {
+            execution: Limits {
+                max_entries: 1,
+                ..Limits::default()
+            },
+            ..ModularSquareSolveLimits::default()
+        },
+        &mut budget(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        e,
+        SolveError::Storage(Error::LimitExceeded(Resource::Entries))
+    );
+}
