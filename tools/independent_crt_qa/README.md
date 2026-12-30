@@ -41,3 +41,16 @@ All 13 integration tests passed on Linux Rust **1.85.0**, optimized, from a newl
 - **Order-cap bug:** original network constructor accepted a zero-factor network with a rank-four intermediate under max_order=2 while its nonzero counterpart refused; independent reproduction confirmed on original constructor `74e4cc4ee899c6c8315db42c72f593a1b42d17d0`. Corrected verifier/preflight `366e1725eac2ebe7a7ef1fa34cfa0f3c390dfa3c` and dense checkpoint reject both zero/nonzero; a legal cap accepts and verifies the correct result.
 
 The scalar rational oracle tests are regression coverage, not new rational batch functionality. No sparse integer CRT path is claimed by this checkpoint.
+
+## Optional sparse integration acceptance
+
+On a checkout containing both the sparse integer CRT constructor and verifier, add `--sparse` to the same command. This adds three opt-in integration checks (16 total). The original dense-only checkpoint remains runnable with the default command.
+
+Exact later verification checkpoint **b277305f9a9d56db4e01870819c4556aa96025da**: source blobs `src/network_execute.rs` bb5ecc3a3fdbf9ffc9fce4fcd6756f405f10601e, `src/network_execute/modular_integer.rs` e1f3a7c6f901b6ff128768b1da26ac858b8316a7, and `src/network_execute/modular_integer/sparse.rs` 22cb3f3d4a11acaf6752f6159cee3c9c029cc127 matched pinned remote readback. All 16 independent tests passed Linux Rust 1.85 optimized on that snapshot, including dense/oriented-envelope replay after shared compiled-axis refactoring. New sparse checks:
+
+- 960 sparse graph executions with checked plan replay, 4,640 nonzero coordinates against brute-force Python including 1,776 beyond i128 and 224 zero-bound runs. Independently checked complete sparse verification; 736 missing or explicit-zero coefficient forgeries rejected.
+- Late support union with disjoint prime reductions, including 6, 10, 15 across primes 2, 3, 5 and a sufficient later prime.
+- 10^18 ambient positions with one exact negative coordinate of magnitude (2^64−1)^2, under the explicit entry cap of 100; no dense ambient allocation.
+- Cumulative constructor/verifier budgets reproduced at their exact reported caps with nonzero caller precharge; eight one-short refusals, at an ambient shape of 10^8 positions.
+
+This is final integration acceptance for the audited snapshot, not an additional research round. Any later source changes (including sparse bound tightening) require rerunning the opt-in suite on the new exact head. The sparse oracle intentionally checks the exact entries, strict bound, prefix and verifier, not equality to the older L1 bound, so valid tighter bounds remain compatible.

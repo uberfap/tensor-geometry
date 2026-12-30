@@ -11,6 +11,7 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=Path.cwd(), help="tensor-geometry checkout")
     parser.add_argument("--toolchain", default="1.85.0", help="rustup toolchain; empty string uses default")
+    parser.add_argument("--sparse", action="store_true", help="also test the sparse integer CRT verifier on a checkout containing it")
     args = parser.parse_args()
     source = args.source.resolve()
     here = Path(__file__).resolve().parent
@@ -26,6 +27,8 @@ def main():
         for script in sorted((here / "generators").glob("*.py")):
             subprocess.run([sys.executable, str(script)], env=env, check=True)
         tests = sorted((here / "rust").glob("*.rs"))
+        if args.sparse:
+            tests += sorted((here / "rust_sparse").glob("*.rs"))
         for test in tests:
             shutil.copyfile(test, dst / "tests" / test.name)
         cmd = ["cargo"]
