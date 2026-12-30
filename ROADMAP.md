@@ -101,25 +101,48 @@ including clean Linux/Windows registry installations, and an independent
 official 273-file archive audit (266 source/test/example paths byte-identical
 to frozen main). Its official non-yanked registry archive has SHA-256
 `dae75e7da27de81109f490d0b6f7a1651d36a3c00482ce4f984bace85995e4ad`.
-The source-identical stable promotion must pass its own trusted publication
-and fresh installation gates before 0.14.0 is declared live.
-Track [release issue #260](https://github.com/uberfap/tensor-geometry/issues/260).
-The fraction-free integer rank and determinant work
-([#259](https://github.com/uberfap/tensor-geometry/issues/259)) is a separate
-development branch and is not included in this release.
+Stable [0.14.0](https://crates.io/crates/tensor-geometry/0.14.0) is published
+and verified at `d493aa305c1d77a19d33ce762cbf3fea50f31f6a`.
+All six [trusted stable release jobs](https://github.com/uberfap/tensor-geometry/actions/runs/51419554445)
+passed, including fresh Linux and Windows registry installs. Its non-yanked
+official crate archive SHA-256 is
+`1278512d6071d4e1abc70f45f378c1823c60fa79a1fcdc0689a4cc1885fa9c84`.
+All 266 source/test/example paths are byte-identical across the two
+released archives; [release issue #260](https://github.com/uberfap/tensor-geometry/issues/260)
+is complete. Fraction-free integer elimination was not included in 0.14.0
+and is covered by the next candidate.
 
-## Next development: fraction-free integer rank and determinants
+## 0.15.0 candidate: exact elimination, network bounds and metric certificates
+
+Candidate scope freezes the nine merged engineering increments at
+`7e6c5210262a71ad2abc6225c622ee22f7425a22`. Stable remains 0.14.0
+until the candidate and source-identical stable promotion complete the
+trusted registry gates.
+
+| Feature | Implementation |
+| --- | --- |
+| Fraction-free integer rank/determinant with checked replay | [#274](https://github.com/uberfap/tensor-geometry/pull/274) |
+| Primitive row/column extraction with exact factor reconstruction | [#276](https://github.com/uberfap/tensor-geometry/pull/276) |
+| Rational row-LCM denominator clearing | [#278](https://github.com/uberfap/tensor-geometry/pull/278) |
+| Finite tree metrics and four-point obstructions | [#280](https://github.com/uberfap/tensor-geometry/pull/280) |
+| Shape-capped sparse support planning | [#269](https://github.com/uberfap/tensor-geometry/pull/269) |
+| Validated Laplacian-minor bounds and graph application | [#273](https://github.com/uberfap/tensor-geometry/pull/273) |
+| Reproducible integral homology/torsion application | [#265](https://github.com/uberfap/tensor-geometry/pull/265) |
+| Exact lattice partition functions | [#267](https://github.com/uberfap/tensor-geometry/pull/267) |
+| Exact linear-code weight enumerators | [#271](https://github.com/uberfap/tensor-geometry/pull/271) |
+
+### Fraction-free integer rank and determinants
 
 Issue [#259](https://github.com/uberfap/tensor-geometry/issues/259) adds an
 opt-in checked Bareiss path with compact replayable pivots, independent
 Leibniz/minor fixtures, and a reproducible work/allocation comparison.
 See [the development guide](docs/fraction-free-integer.md). No automatic
-algorithm selection, release or change to rational APIs.
+algorithm selection or change to existing rational APIs.
 Issue [#275](https://github.com/uberfap/tensor-geometry/issues/275) adds
 explicit primitive row/column content extraction, checked factor
 reconstruction, and normalized replay.
 
-## Next development: rational denominator-cleared rank and determinant
+### Rational denominator-cleared rank and determinant
 
 Issue [#277](https://github.com/uberfap/tensor-geometry/issues/277) adds
 an opt-in row-denominator LCM bridge to the checked integer backend,
@@ -127,7 +150,7 @@ with canonical rational determinant recovery, checked replay, cumulative
 budgets and independent rational minor fixtures. See the [development
 guide](docs/denominator-cleared.md). No change to existing rational dispatch.
 
-## Next development: finite tree-metric certificates
+### Finite tree-metric certificates
 
 Issue [#279](https://github.com/uberfap/tensor-geometry/issues/279) checks
 the rooted four-point condition of a validated finite metric, constructs
@@ -138,9 +161,9 @@ Euclidean, planar, or modular realizability.
 
 ## Later directions
 
-- **Arithmetic and tensor networks:** fraction-free and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.
+- **Arithmetic and tensor networks:** fraction-free extensions and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.
 - **Network algorithms and verification:** checked substitutions, wire-width and trace certificates, network interchange, and better contraction plans measured on reproducible workloads. Stable sorting plans, Beneš routing and replay, and Boolean circuit compilation to sparse trivalent networks belong in examples or an opt-in module, not the core defaults. Consider a separate crate only if requested; do not add dependencies or start a separate project by default.
-- **Geometry and spectral research (tentative 0.15.0):** rational distance constraints and finite metric obstruction certificates; independently audit each proposed four-point, CAT(0), six-point, or weighted wire-energy inequality and cite its exact hypotheses before certifying it. Passing a finite ordinary-pseudometric check does not establish modular realizability. Other directions include stronger certified planar cut integration, two-error bounds, placement certificates, and structured minimum-rank bounds. Quadratic-field traces, certified dyadic rounding, and number-field approximation remain exploratory.
+- **Geometry and spectral research:** rational distance constraints and finite metric obstruction certificates; independently audit each proposed four-point, CAT(0), six-point, or weighted wire-energy inequality and cite its exact hypotheses before certifying it. Passing a finite ordinary-pseudometric check does not establish modular realizability. Other directions include stronger certified planar cut integration, two-error bounds, placement certificates, and structured minimum-rank bounds. Quadratic-field traces, certified dyadic rounding, and number-field approximation remain exploratory.
 
 The modular-plane existence proof, unrestricted asymptotic tensor rank, and general adelic spectral comparison are research directions, not implemented or guaranteed algorithms. Placement work distinguishes attained optima, infima, and unresolved gaps.
 

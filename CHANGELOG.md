@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.15.0-rc.1 — 2026-12-30
+
+Release candidate for the nine merged engineering increments since
+0.14.0. Freeze source, tests and runnable examples at main
+`7e6c5210262a71ad2abc6225c622ee22f7425a22` (PRs #265, #267, #269,
+#271, #273, #274, #276, #278, #280). Rust 1.85 support, zero
+production dependencies and no unsafe Rust remain unchanged.
 
 ### Added
 
@@ -12,12 +18,12 @@
 - Opt-in fraction-free arbitrary-precision integer rank and square determinant,
   with checked exact division, row-pivot replay, independent minor fixtures
   and resource comparisons against rational determinant-only solving (#259).
-  Existing dispatch, coefficient storage and release version are unchanged.
+  Existing dispatch and coefficient storage are unchanged.
 
 - Opt-in rational denominator clearing for fraction-free rank and determinants,
   with positive row LCMs, progressive cancellation, bounded pivot replay
   and independent exact rational minor fixtures (#277). Existing rational
-  dispatch and release version are unchanged.
+  dispatch is unchanged.
 
 - Opt-in exact finite tree-metric recognition, constructive half-tick
   weighted-tree certificates or four-site pair-sum obstructions, and
@@ -53,6 +59,23 @@
   row-transfer oracle, reproducible three-order sparse network comparison,
   and a wide weighted spin sum verified by CRT and arbitrary-precision
   rational execution (#266). No core algorithm or dependency changes.
+
+### Scope
+
+- All new production algorithms are opt-in. Existing coefficient
+  representations, default dispatch and public certificate interchange
+  formats are unchanged. The new pivot and topology witnesses are
+  in-memory replay interfaces.
+- Coefficient sizes and cumulative budgets may prevent exact completion;
+  work and byte counters are logical and requested-buffer measures, not
+  wall-clock or peak process-memory guarantees. Normalization and
+  denominator clearing may help or add overhead, depending on input.
+- Finite tree metrics do not certify Euclidean, planar or modular
+  realizability. Sparse shape-bounded planning is greedy and may exhaust
+  its cap even when another schedule is possible.
+
+0.14.0 remains the verified stable release until a stable promotion
+passes its own trusted publication, archive and clean-install gates.
 
 ## 0.14.0 — 2026-12-23
 

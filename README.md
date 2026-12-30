@@ -50,49 +50,62 @@ two-error bounds apply to independent shared-index hypergraph tensors.
 
 ## Install
 
-Stable release represented by this source:
+This source represents release candidate 0.15.0-rc.1. Install it only
+after its trusted registry publication has completed:
+
+```sh
+cargo add tensor-geometry@=0.15.0-rc.1
+```
+
+The previously verified stable version remains [0.14.0](https://crates.io/crates/tensor-geometry/0.14.0):
 
 ```sh
 cargo add tensor-geometry@=0.14.0
 ```
 
-Install the exact version after its trusted registry publication; until
-then 0.13.0 remains the previously verified stable fallback.
-
 Requires Rust **1.85** or later. No production dependencies or unsafe Rust.
 The Cargo package is `tensor-geometry` and the Rust import is `tensor_geometry`.
 Versions published under the old name remain in the [adelica release archive].
 
-## In development: fraction-free integer elimination
+## New in 0.15.0-rc.1: exact integer and rational rank and geometry
 
-The unreleased source adds opt-in exact rank and square determinants on
+The candidate adds opt-in exact rank and square determinants on
 arbitrary-precision integer matrices, using checked Bareiss updates and
 replayable row pivots. A separate opt-in normalization extracts positive
-row and column contents with checked determinant reconstruction. It does not
-change the published 0.14.0 API or the
-default determinant path.
-[Development guide](docs/fraction-free-integer.md) ·
-[Runnable comparison](examples/fraction_free.rs).
+row and column contents with checked determinant reconstruction. It does
+not change the default determinant path or existing certificate
+interchange formats.
+[Guide](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/fraction-free-integer.md) ·
+[Runnable comparison](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/examples/fraction_free.rs).
 
-## In development: rational denominator clearing
+### Rational denominator clearing
 
 The optional row-LCM bridge computes exact rational ranks and square
 determinants using the checked fraction-free integer backend, with
 reconstructed determinants and replay of integer pivots from the
-original rational entries. See the [development guide](docs/denominator-cleared.md)
-and [comparison example](examples/denominator_cleared.rs). Existing
-rational elimination and the published 0.14.0 API are unchanged.
+original rational entries. See the [guide](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/denominator-cleared.md)
+and [comparison example](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/examples/denominator_cleared.rs). Existing rational
+elimination remains unchanged.
 
-## In development: finite tree-metric certificates
+### Finite tree-metric certificates
 
 The optional tree-metric recognizer returns an exact half-tick weighted
 tree or a four-site obstruction from an existing validated finite
 metric. Independently replay the result against the original distances.
-See the [development guide](docs/tree-metric.md) and
-[wire cut-sum example](examples/tree_metric.rs). No planar or modular
-embedding claim is made; the published 0.14.0 API is unchanged.
+See the [guide](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/tree-metric.md) and
+[wire cut-sum example](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/examples/tree_metric.rs). No planar or modular
+embedding claim is made.
 
-## New in 0.14.0: exact rational tensor and matrix workflows
+### Shape-capped sparse plans and Laplacian-minor determinants
+
+The candidate also adds opt-in tighter private-axis sparse support bounds
+with maximum single-tensor ambient volume, and dense or sparse
+Laplacian-minor validation for a tighter diagonal-product determinant
+bound. The planner can report cap exhaustion even when a feasible
+schedule exists; no global optimization or automatic determinant
+dispatch change is claimed. See the candidate case studies below.
+
+## Introduced in 0.14.0: exact rational tensor and matrix workflows
 
 This feature release connects arithmetic, tensor execution and dense
 exact linear algebra. The following five workflows are added in
@@ -1130,51 +1143,50 @@ see [Contributing] and the [issue tracker].
 To migrate an older adelica project, update the Cargo package name to
 `tensor-geometry` and Rust imports from `adelica::` to `tensor_geometry::`.
 
-## Development case studies
+## Candidate case studies (0.15.0-rc.1)
 
-The [reproducible integral homology and torsion application](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/homology-benchmark.md)
+The [reproducible integral homology and torsion application](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/homology-benchmark.md)
 combines the existing sparse contraction, Smith normal form, independent
 witness replay and prime-field ranks. It verifies five finite complexes,
 including torsion in a real projective plane and Klein bottle, against
 an independent standard-library oracle. Run
-`cargo run --locked --release --example simplicial_homology` from the
-development source checkout; this example is not in the published 0.14.0
-archive.
+`cargo run --locked --release --example simplicial_homology` from this candidate
+source checkout; this example is not in the published 0.14.0 archive.
 
-The [lattice partition function benchmark](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/lattice-partition-benchmark.md)
+The [lattice partition function benchmark](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/lattice-partition-benchmark.md)
 computes exact graph-coloring counts and weighted spin sums using the
 existing sparse tensor networks, compares three contraction orders, and
 reconstructs a wider-than-i64 result from validated prime fields. An
 independent row-transfer oracle and direct wide-rational network confirm
 the count. Run `cargo run --locked --release --example lattice_partition`
-from the development checkout.
+from this candidate checkout.
 
-The development-only [shape-capped sparse planning comparison](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/sparse-shape-planning.md)
+The [shape-capped sparse planning comparison](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/sparse-shape-planning.md)
 adds an opt-in tighter support bound and maximum single-tensor ambient
 volume. On one 4×6 coloring lattice the capped plan avoids a large
 regression of the original support heuristic, but can still lose to
 dimension-first; a 5×6 case reports a greedy cap failure despite a feasible
 dimension schedule. It does not change default planning.
 Run `cargo run --locked --release --example lattice_partition -- --compare-shape-plans`
-from the development checkout.
+from this candidate checkout.
 
-The [exact code weight-enumerator case study](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/code-weight-enumerator.md)
+The [exact code weight-enumerator case study](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/code-weight-enumerator.md)
 uses existing fixed-order linear-code trellises and sparse transfer
 networks to count all binary and ternary Hamming weights independently of
 direct word enumeration. It reproduces a public `[29,9,13]` code without
 claiming a new bound, checks four MacWilliams dual pairs and verifies wide
 integer coefficients for a 25-block example. Run
 `cargo run --locked --release --example code_weight_enumerator`
-from this development checkout.
+from this candidate checkout.
 
-The development-only [graph spanning-tree and critical-group application](https://github.com/uberfap/tensor-geometry/blob/main/docs/research/graph-spanning-trees.md)
+The [graph spanning-tree and critical-group application](https://github.com/uberfap/tensor-geometry/blob/7e6c5210262a71ad2abc6225c622ee22f7425a22/docs/research/graph-spanning-trees.md)
 adds an opt-in validated Laplacian-minor determinant bound. It derives
 the diagonal product from checked matrix structure rather than trusting
 an external bound, reduces the number of modular evaluations on several
 graphs, and independently verifies spanning-tree counts, residues and
 small Smith factors. Run
 `cargo run --locked --release --example graph_spanning_trees`
-from this development checkout. Generic determinant reconstruction is unchanged.
+from this candidate checkout. Generic determinant reconstruction is unchanged.
 
 ## Mathematical references
 
