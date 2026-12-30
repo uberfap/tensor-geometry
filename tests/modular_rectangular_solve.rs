@@ -505,3 +505,41 @@ fn proof_driven_insufficient_precision_can_still_certify_higher_rank() {
     verify_modular_rectangular_solution(input, &result.solution, Limits::default(), &mut budget())
         .unwrap();
 }
+
+#[test]
+fn same_rank_alternative_minor_can_recover_usable_crt_product() {
+    // The first field sees pivot column 0 (minor 11), singular at p=11.
+    // The alternative column 1 has minor 1, invertible at BOTH fields.
+    let a = ints("11,1");
+    let input = system(1, 2, 0, &a, &[]);
+    for discovery in [
+        ModularRankDiscovery::LargestObserved,
+        ModularRankDiscovery::ProofDriven,
+    ] {
+        let limits = ModularRectangularSolveLimits {
+            discovery,
+            ..ModularRectangularSolveLimits::default()
+        };
+        let fields = [5, 11].map(|p| PrimeField::new(p).unwrap());
+        let solved =
+            solve_modular_rectangular_integer_system(input, &fields, limits, &mut budget())
+                .unwrap();
+        assert_eq!(solved.certification_attempts, 2);
+        assert_eq!(solved.solution.pivot_columns, [1]);
+        assert_eq!(solved.solution.denominator, ints("1").pop().unwrap());
+        assert_eq!(solved.solution.numerators, ints("11"));
+        verify_modular_rectangular_solution(
+            input,
+            &solved.solution,
+            Limits::default(),
+            &mut budget(),
+        )
+        .unwrap();
+        let reversed = [fields[1], fields[0]];
+        let direct =
+            solve_modular_rectangular_integer_system(input, &reversed, limits, &mut budget())
+                .unwrap();
+        assert_eq!(direct.certification_attempts, 1);
+        assert_eq!(direct.solution, solved.solution);
+    }
+}

@@ -67,14 +67,16 @@ nonzero modulo that prime. Two schedules are exposed:
 
 - `LargestObserved` (default): discover the largest rank seen across
   available primes, stopping immediately at rank min(m,n). Reconstruct
-  the first pivot minor of that rank once.
+  the first pivot minor of that rank. If its CRT product is insufficient,
+  revisit fields for alternate same-rank pivot minors.
 - `ProofDriven`: try exact certification as soon as each strictly
   increasing modular rank is encountered. If the span checks succeed,
   skip further discovery. If exact span replay fails or the selected
   minor's CRT product is insufficient, continue discovery of greater
-  rank. Resource failures or other errors stop immediately. This
-  schedule may spend more on unsuccessful profiles; it does not search
-  alternative minors at an already attempted rank.
+  rank. Insufficient precision also allows a different minor of the same
+  rank, whereas exact span failure excludes every minor of that rank.
+  Resource failures or other errors stop immediately. The two schedules
+  skip previously attempted ordered pivot profiles at the current rank.
 
 Both schedules use the existing bounded square integer solver on
 A[I,J] with concatenated RHS [A[I,F] | B[I,:]]. It reconstructs

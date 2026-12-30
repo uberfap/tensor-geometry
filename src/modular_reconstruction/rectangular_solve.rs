@@ -33,7 +33,8 @@ pub enum ModularRankDiscovery {
     /// pivot profiles. Stops discovery immediately at full possible rank.
     #[default]
     LargestObserved,
-    /// Attempt exact certification at each strictly increasing modular rank.
+    /// Attempt exact certification at each increasing modular rank, or
+    /// retry a different minor after insufficient CRT precision.
     /// On successful full replay, stop discovery immediately, even for
     /// rank-deficient systems. Failed attempts consume the same budgets.
     ProofDriven,
@@ -100,7 +101,8 @@ impl ModularRectangularSolution {
 #[derive(Debug, Eq, PartialEq)]
 pub struct ModularRectangularSolve {
     pub solution: ModularRectangularSolution,
-    /// Number of fields examined for the pivot minor (zero for a literal zero A).
+    /// Number of field profile evaluations (zero for literal zero A). A
+    /// fallback may revisit fields to select a different minor.
     pub discovery_fields_examined: usize,
     /// Number of exact certifications attempted (including rejected profiles).
     pub certification_attempts: usize,
@@ -653,7 +655,7 @@ struct CertifiedProfile {
 
 fn certify_profile(
     system: ModularRectangularSystem<'_>,
-    best: Profile,
+    best: &Profile,
     fields: &[PrimeField],
     max_primes: usize,
     execution: &mut ExecutionBudget,
@@ -696,8 +698,8 @@ fn certify_profile(
         (result.solution.denominator, result.solution.numerators)
     };
     let mut witness = ModularRectangularSolution {
-        pivot_rows: best.rows,
-        pivot_columns: best.columns,
+        pivot_rows: execution.copy(&best.rows)?,
+        pivot_columns: execution.copy(&best.columns)?,
         denominator,
         numerators,
         nonsingular_field: Some(best.field),
@@ -711,6 +713,36 @@ fn certify_profile(
     })
 }
 
+fn seen_profile(
+    seen: &[Profile],
+    candidate: &Profile,
+    execution: &mut ExecutionBudget,
+) -> Result<bool> {
+    for old in seen {
+        execution.work(1)?;
+        execution.loop_work(candidate.rows.len(), 2)?;
+        if candidate.rows == old.rows && candidate.columns == old.columns {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn retain_profile(
+    seen: &mut Vec<Profile>,
+    candidate: Profile,
+    max: usize,
+    execution: &mut ExecutionBudget,
+) -> Result<()> {
+    // At most one distinct profile per supplied field. Allocate this
+    // bookkeeping only if a reconstruction actually failed for precision.
+    if seen.capacity() == 0 {
+        *seen = execution.reserve(max)?;
+    }
+    seen.push(candidate);
+    Ok(())
+}
+
 fn discover_and_certify(
     system: ModularRectangularSystem<'_>,
     fields: &[PrimeField],
@@ -722,6 +754,8 @@ fn discover_and_certify(
     let mut attempts = 0;
     let mut best: Option<Profile> = None;
     let mut attempted_rank = 0;
+    let mut rejected_rank = 0;
+    let mut insufficient = Vec::new();
     let mut last_failure = SolveError::NoRankWitness;
     for &field in fields {
         execution.work(1)?;
@@ -738,26 +772,36 @@ fn discover_and_certify(
                 }
             }
             ModularRankDiscovery::ProofDriven => {
-                if rank <= attempted_rank {
+                if rank <= rejected_rank || rank < attempted_rank {
                     continue;
                 }
-                attempted_rank = rank;
+                if rank > attempted_rank {
+                    insufficient.clear();
+                    attempted_rank = rank;
+                }
+                if seen_profile(&insufficient, &candidate, execution)? {
+                    continue;
+                }
                 attempts += 1;
                 match certify_profile(
                     system,
-                    candidate,
+                    &candidate,
                     fields,
                     limits.max_primes,
                     execution,
                     integer,
                 ) {
                     Ok(certified) => return Ok((certified, examined, attempts)),
-                    // A truly reconstructed inferior span proves that
-                    // this rank is too small. Insufficient CRT precision
-                    // only means that this profile could not be certified.
-                    // Neither case justifies returning a partial rank.
-                    Err(e @ SolveError::UncertifiedColumnSpan { .. })
-                    | Err(e @ SolveError::Square(ModularSquareSolveError::InsufficientModulus)) => {
+                    // Exact reconstruction followed by failed span proves
+                    // that *every* minor at this rank is too small.
+                    Err(e @ SolveError::UncertifiedColumnSpan { .. }) => {
+                        rejected_rank = rank;
+                        last_failure = e;
+                    }
+                    // Insufficient CRT precision is specific to the pivot
+                    // minor. Another same-rank minor may admit more primes.
+                    Err(e @ SolveError::Square(ModularSquareSolveError::InsufficientModulus)) => {
+                        retain_profile(&mut insufficient, candidate, fields.len(), execution)?;
                         last_failure = e;
                     }
                     Err(e) => return Err(e),
@@ -767,11 +811,47 @@ fn discover_and_certify(
     }
     if let Some(best) = best {
         attempts += 1;
-        return Ok((
-            certify_profile(system, best, fields, limits.max_primes, execution, integer)?,
-            examined,
-            attempts,
-        ));
+        match certify_profile(system, &best, fields, limits.max_primes, execution, integer) {
+            Ok(certified) => return Ok((certified, examined, attempts)),
+            Err(e @ SolveError::Square(ModularSquareSolveError::InsufficientModulus)) => {
+                last_failure = e;
+            }
+            Err(e) => return Err(e),
+        }
+        let rank = best.columns.len();
+        let original_field = best.field;
+        retain_profile(&mut insufficient, best, fields.len(), execution)?;
+        // The default path stores only the best profile. If it runs out
+        // of usable modulus, revisit the supplied fields for alternatives.
+        for &field in fields {
+            execution.work(1)?;
+            if field == original_field {
+                continue;
+            }
+            examined += 1;
+            let candidate = profile(system, field, execution, integer)?;
+            if candidate.columns.len() != rank
+                || seen_profile(&insufficient, &candidate, execution)?
+            {
+                continue;
+            }
+            attempts += 1;
+            match certify_profile(
+                system,
+                &candidate,
+                fields,
+                limits.max_primes,
+                execution,
+                integer,
+            ) {
+                Ok(certified) => return Ok((certified, examined, attempts)),
+                Err(e @ SolveError::Square(ModularSquareSolveError::InsufficientModulus)) => {
+                    retain_profile(&mut insufficient, candidate, fields.len(), execution)?;
+                    last_failure = e;
+                }
+                Err(e) => return Err(e),
+            }
+        }
     }
     Err(last_failure)
 }
