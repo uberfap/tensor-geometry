@@ -265,3 +265,89 @@ fn independent_rational_certificate_rederives_scales_and_primitive_support() {
     r.numerator.execution_work = usize::MAX;
     verify(&r).unwrap();
 }
+
+#[test]
+fn materialize_cross_cancels_large_factored_products_before_multiplying() {
+    use tensor_geometry::explicit::Limits;
+    use tensor_geometry::network_execute::{
+        materialize_modular_rational_network, verify_modular_rational_network,
+    };
+    let big = (1i128 << 126) + 1;
+    let a = rats(&[(big, 1)]);
+    let b = rats(&[(1, big)]);
+    let mut inputs = Vec::new();
+    for _ in 0..10 {
+        inputs.push(LabeledExactTensor {
+            labels: &[],
+            extents: &[],
+            entries: ExactNetworkEntries::DenseRational(&a),
+        });
+    }
+    for _ in 0..10 {
+        inputs.push(LabeledExactTensor {
+            labels: &[],
+            extents: &[],
+            entries: ExactNetworkEntries::DenseRational(&b),
+        });
+    }
+    let limits = ModularSparseIntegerNetworkLimits::default();
+    let il = BigIntLimits {
+        max_limbs: 4,
+        ..BigIntLimits::default()
+    };
+    let result = execute_modular_rational_network(
+        &[],
+        &inputs,
+        SparseNetworkOrder::Greedy,
+        &[field(3)],
+        limits,
+        &mut BigIntBudget::new(il),
+    )
+    .unwrap();
+    assert_eq!(result.numerator.entries, si(&[(0, 1)]));
+    verify_modular_rational_network(&[], &inputs, &result, limits, &mut BigIntBudget::new(il))
+        .unwrap();
+    let materialized = materialize_modular_rational_network(
+        &result,
+        Limits::default(),
+        &mut BigIntBudget::new(il),
+    )
+    .unwrap();
+    assert_eq!(materialized.entries, sr(&[(0, 1, 1)]));
+}
+
+#[test]
+fn materialize_cancels_primitive_coordinate_before_large_numerator_product() {
+    use tensor_geometry::{
+        explicit::Limits, network_execute::materialize_modular_rational_network,
+    };
+    let a = rats(&[(1i128 << 31, 3), (-(1i128 << 31), 5)]);
+    let input = [LabeledExactTensor {
+        labels: &[7],
+        extents: &[2],
+        entries: ExactNetworkEntries::DenseRational(&a),
+    }];
+    let labels = [NetworkIndex {
+        label: 7,
+        cardinality: 2,
+    }];
+    let il = BigIntLimits {
+        max_limbs: 1,
+        ..BigIntLimits::default()
+    };
+    let r = execute_modular_rational_network(
+        &labels,
+        &input,
+        SparseNetworkOrder::Greedy,
+        &[field(11)],
+        ModularSparseIntegerNetworkLimits::default(),
+        &mut BigIntBudget::new(il),
+    )
+    .unwrap();
+    let m = materialize_modular_rational_network(&r, Limits::default(), &mut BigIntBudget::new(il))
+        .unwrap();
+    assert_eq!(
+        m.entries,
+        sr(&[(0, 1i128 << 31, 3), (1, -(1i128 << 31), 5)])
+    );
+}

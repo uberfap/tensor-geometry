@@ -7,7 +7,7 @@ use super::{
 use crate::{
     big_rational::BigRational,
     bigint::{BigInt, BigIntBudget, BigIntError},
-    explicit::{Error as TensorError, ExecutionBudget, PrimeField},
+    explicit::{Error as TensorError, ExecutionBudget, Limits, PrimeField},
     network_plan::{NetworkIndex, NetworkPlanError},
     rational_scale::{
         RationalScaleError, admit_rational, exact_quotient, integer_content,
@@ -63,6 +63,17 @@ pub struct ModularRationalNetworkExecution {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModularRationalNetworkVerification {
     pub multiplied_pairs: u128,
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
+/// Canonically reduced sparse rational coordinates materialized from a
+/// compact network result. Shape and labels remain in the original result.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ModularRationalNetworkMaterialization {
+    pub entries: Vec<(usize, BigRational)>,
     pub execution_work: usize,
     pub requested_bytes: usize,
     pub arithmetic_work: u64,
@@ -525,6 +536,167 @@ pub fn verify_modular_rational_network(
         multiplied_pairs: replay.multiplied_pairs,
         execution_work: used.1 + replay.execution_work,
         requested_bytes: used.0 + replay.requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+// Keep the globally cross-cancelled scale factors separate: the product of
+// the remaining denominators may exceed the limb cap even when an output
+// numerator cancels much of it. Never form that product before cancellation.
+struct FactoredScale {
+    numerators: Vec<BigInt>,
+    denominators: Vec<BigInt>,
+}
+impl FactoredScale {
+    fn new(
+        scales: &[BigRational],
+        budget: &mut ExecutionBudget,
+        integer: &mut BigIntBudget,
+    ) -> Result<Self> {
+        budget.entries(scales.len())?;
+        budget.work(scales.len())?;
+        let mut n_count = 0usize;
+        let mut d_count = 0usize;
+        for scale in scales {
+            admit_rational(scale, integer)?;
+            if scale.is_zero() || scale.is_negative() {
+                return Err(RationalScaleError::NonpositiveScale.into());
+            }
+            n_count += usize::from(scale.numerator().try_to_u64() != Some(1));
+            d_count += usize::from(scale.denominator().try_to_u64() != Some(1));
+        }
+        let mut numerators = budget.reserve(n_count)?;
+        let mut denominators = budget.reserve(d_count)?;
+        budget.work(scales.len())?;
+        for scale in scales {
+            if scale.numerator().try_to_u64() != Some(1) {
+                numerators.push(scale.numerator().checked_clone(integer)?);
+            }
+            if scale.denominator().try_to_u64() != Some(1) {
+                denominators.push(scale.denominator().checked_clone(integer)?);
+            }
+        }
+        // Cancel all cross factors before any large product. A later
+        // division cannot introduce a previously absent common divisor.
+        for n in &mut numerators {
+            for d in &mut denominators {
+                budget.work(1)?;
+                if n.try_to_u64() == Some(1) {
+                    break;
+                }
+                if d.try_to_u64() == Some(1) {
+                    continue;
+                }
+                let g = n.checked_gcd(d, integer)?;
+                if g.try_to_u64() != Some(1) {
+                    *n = exact_quotient(n, &g, integer)?;
+                    *d = exact_quotient(d, &g, integer)?;
+                }
+            }
+        }
+        Ok(Self {
+            numerators,
+            denominators,
+        })
+    }
+    fn apply(
+        &self,
+        value: &BigInt,
+        budget: &mut ExecutionBudget,
+        integer: &mut BigIntBudget,
+    ) -> Result<BigRational> {
+        if value.is_zero() {
+            return Ok(BigRational::zero(integer)?);
+        }
+        let negative = value.is_negative();
+        let mut numerator = value.checked_clone(integer)?.into_abs();
+        let mut denominator = BigInt::from_u64(1, integer)?;
+        for d in &self.denominators {
+            budget.work(1)?;
+            if d.try_to_u64() == Some(1) {
+                continue;
+            }
+            let g = numerator.checked_gcd(d, integer)?;
+            numerator = exact_quotient(&numerator, &g, integer)?;
+            let remaining = exact_quotient(d, &g, integer)?;
+            if remaining.try_to_u64() != Some(1) {
+                denominator = denominator.checked_mul(&remaining, integer)?;
+            }
+        }
+        for n in &self.numerators {
+            budget.work(1)?;
+            if n.try_to_u64() != Some(1) {
+                numerator = numerator.checked_mul(n, integer)?;
+            }
+        }
+        if negative {
+            numerator = numerator.into_negated();
+        }
+        Ok(BigRational::from_ratio(&numerator, &denominator, integer)?)
+    }
+}
+
+/// Materialize canonical rational coordinates on request. First cancel
+/// common factors between all positive scale numerators/denominators;
+/// then cancel each signed primitive output numerator against remaining
+/// denominator factors *before* multiplying those factors. Thus
+/// canceling products need never exceed the checked limb cap merely
+/// because an intermediate unreduced common denominator is huge.
+/// This checks compact shape/scale/offset admission, but is not a
+/// mathematical certificate verifier against original operands: call
+/// [verify_modular_rational_network] separately for untrusted evidence.
+pub fn materialize_modular_rational_network(
+    candidate: &ModularRationalNetworkExecution,
+    limits: Limits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularRationalNetworkMaterialization> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut budget = ExecutionBudget::new(limits);
+    let expected = candidate
+        .numerator
+        .plan
+        .steps
+        .len()
+        .checked_add(1)
+        .ok_or(TensorError::ShapeOverflow)?;
+    if candidate.scales.len() != expected {
+        return Err(ModularRationalNetworkError::ScaleCountMismatch {
+            expected,
+            actual: candidate.scales.len(),
+        });
+    }
+    let extents = &candidate.numerator.output_extents;
+    budget.order(extents.len())?;
+    budget.work(extents.len())?;
+    if extents.len() != candidate.numerator.plan.output_labels.len() {
+        return Err(ModularIntegerNetworkError::OutputShapeMismatch.into());
+    }
+    let mut volume = 1usize;
+    for (axis, &extent) in extents.iter().enumerate() {
+        if extent == 0 {
+            return Err(TensorError::ZeroExtent(axis).into());
+        }
+        volume = volume
+            .checked_mul(extent)
+            .ok_or(TensorError::ShapeOverflow)?;
+    }
+    if volume as u128 != candidate.numerator.plan.output_entries {
+        return Err(ModularIntegerNetworkError::OutputShapeMismatch.into());
+    }
+    admit_sparse(&candidate.numerator.entries, volume, &mut budget, integer)?;
+    let scale = FactoredScale::new(&candidate.scales, &mut budget, integer)?;
+    let mut entries = budget.reserve(candidate.numerator.entries.len())?;
+    budget.work(candidate.numerator.entries.len())?;
+    for (offset, value) in &candidate.numerator.entries {
+        entries.push((*offset, scale.apply(value, &mut budget, integer)?));
+    }
+    let (requested_bytes, execution_work) = budget.usage();
+    Ok(ModularRationalNetworkMaterialization {
+        entries,
+        execution_work,
+        requested_bytes,
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })
