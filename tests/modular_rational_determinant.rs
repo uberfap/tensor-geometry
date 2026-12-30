@@ -202,3 +202,155 @@ fn determinant_support_restriction_removes_irrelevant_denominator_lcms() {
     assert_eq!(r.integer.determinant.try_to_i128(), Some(2));
     assert_eq!(r.row_scales, rats(&[(1i128 << 31, 15), (1, 1)]));
 }
+
+#[test]
+fn determinant_pipeline_cumulative_resource_caps() {
+    use std::fmt::Debug;
+    use tensor_geometry::explicit::Limits;
+    use tensor_geometry::modular_reconstruction::{
+        materialize_modular_rational_determinant, verify_modular_rational_determinant,
+    };
+    // Each stage must account independently for its cumulative explicit
+    // limits and for an already charged caller-owned BigInt budget.
+    fn stage<T: Debug + Eq, E: Debug>(
+        expected: &T,
+        stats: (usize, usize, u64, usize),
+        run: impl Fn(Limits, &mut BigIntBudget) -> Result<T, E>,
+    ) {
+        let (ew, eb, iw, ib) = stats;
+        let mut el = Limits {
+            max_work: ew,
+            max_bytes: eb,
+            ..Limits::default()
+        };
+        let mut il = BigIntLimits {
+            max_work: iw + 13,
+            max_bytes: ib + 17,
+            ..BigIntLimits::default()
+        };
+        let invoke = |el: Limits, il: BigIntLimits| {
+            let mut b = BigIntBudget::new(il);
+            b.charge_work(13).unwrap();
+            b.charge_bytes(17).unwrap();
+            let result = run(el, &mut b);
+            if result.is_ok() {
+                assert_eq!(b.work_used(), 13 + iw);
+                assert_eq!(b.bytes_used(), 17 + ib);
+            }
+            result
+        };
+        assert_eq!(&invoke(el, il).unwrap(), expected);
+        if ew > 0 {
+            el.max_work -= 1;
+            assert!(invoke(el, il).is_err());
+            el.max_work += 1;
+        }
+        if eb > 0 {
+            el.max_bytes -= 1;
+            assert!(invoke(el, il).is_err());
+            el.max_bytes += 1;
+        }
+        if iw > 0 {
+            il.max_work -= 1;
+            assert!(invoke(el, il).is_err());
+            il.max_work += 1;
+        }
+        if ib > 0 {
+            il.max_bytes -= 1;
+            assert!(invoke(el, il).is_err());
+        }
+    }
+    let l = ModularIntegerDeterminantLimits::default();
+    let p = fields(&[3, 5, 7, 11, 101, 103]);
+    for a in [
+        rats(&[(2, 3), (4, 3), (10, 7), (5, 7)]),
+        rats(&[(1, 17), (1, 3), (0, 1), (-17, 5)]),
+        rats(&[(0, 1), (1, 3), (0, 1), (1, 7)]),
+        rats(&[(1, 3), (1, 5), (2, 3), (2, 5)]),
+    ] {
+        let run = |execution, b: &mut BigIntBudget| {
+            determinant_modular_rational_matrix(
+                2,
+                &a,
+                &p,
+                ModularIntegerDeterminantLimits { execution, ..l },
+                b,
+            )
+        };
+        let r = run(Limits::default(), &mut budget()).unwrap();
+        stage(
+            &r,
+            (
+                r.execution_work,
+                r.requested_bytes,
+                r.arithmetic_work,
+                r.arithmetic_requested_bytes,
+            ),
+            run,
+        );
+        let verify = |execution, b: &mut BigIntBudget| {
+            verify_modular_rational_determinant(
+                2,
+                &a,
+                &r,
+                ModularIntegerDeterminantLimits { execution, ..l },
+                b,
+            )
+        };
+        let v = verify(Limits::default(), &mut budget()).unwrap();
+        stage(
+            &v,
+            (
+                v.execution_work,
+                v.requested_bytes,
+                v.arithmetic_work,
+                v.arithmetic_requested_bytes,
+            ),
+            verify,
+        );
+        let materialize = |execution, b: &mut BigIntBudget| {
+            materialize_modular_rational_determinant(&r, execution, b)
+        };
+        let m = materialize(Limits::default(), &mut budget()).unwrap();
+        stage(
+            &m,
+            (
+                m.execution_work,
+                m.requested_bytes,
+                m.arithmetic_work,
+                m.arithmetic_requested_bytes,
+            ),
+            materialize,
+        );
+        assert!(
+            run(
+                Limits {
+                    max_entries: 3,
+                    ..Limits::default()
+                },
+                &mut budget()
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                Limits {
+                    max_order: 1,
+                    ..Limits::default()
+                },
+                &mut budget()
+            )
+            .is_err()
+        );
+        assert!(
+            determinant_modular_rational_matrix(
+                2,
+                &a,
+                &p,
+                ModularIntegerDeterminantLimits { max_primes: 5, ..l },
+                &mut budget()
+            )
+            .is_err()
+        );
+    }
+}
