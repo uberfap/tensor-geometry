@@ -7,7 +7,9 @@ use crate::{
     explicit::{Error, ExecutionBudget, Limits, PrimeField},
 };
 
-use super::{ModularReconstruction, ReconstructionError};
+use super::{
+    BatchMagnitudeBounds, BatchReconstructionError, ModularBatchReconstruction, ReconstructionError,
+};
 
 /// Cumulative admission for one modular solve, including all supplied primes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -96,6 +98,35 @@ impl From<BigIntError> for ModularSquareSolveError {
 impl From<ReconstructionError> for ModularSquareSolveError {
     fn from(value: ReconstructionError) -> Self {
         Self::Reconstruction(value)
+    }
+}
+impl From<BatchReconstructionError> for ModularSquareSolveError {
+    fn from(value: BatchReconstructionError) -> Self {
+        // Preserve the established square solver's error categories.
+        use BatchReconstructionError as B;
+        match value {
+            B::ZeroWidth => Self::Storage(Error::ZeroExtent(0)),
+            B::WidthMismatch { expected, actual } => {
+                Self::Storage(Error::EntryCountMismatch { expected, actual })
+            }
+            B::CongruenceLimit(cap) => {
+                Self::Reconstruction(ReconstructionError::CongruenceLimit(cap))
+            }
+            B::DuplicatePrime(p) => Self::DuplicatePrime(p),
+            B::NoncanonicalResidue {
+                modulus, residue, ..
+            } => {
+                Self::Reconstruction(ReconstructionError::NoncanonicalResidue { modulus, residue })
+            }
+            B::InvalidBound { .. } => Self::Reconstruction(ReconstructionError::InvalidBound),
+            B::InsufficientModulus { .. } => Self::InsufficientModulus,
+            B::NoBoundedCandidate { .. } => {
+                Self::Reconstruction(ReconstructionError::NoBoundedCandidate)
+            }
+            B::ReplayMismatch { .. } => Self::Reconstruction(ReconstructionError::ReplayMismatch),
+            B::Arithmetic(e) => Self::Reconstruction(ReconstructionError::Arithmetic(e)),
+            B::Field(e) => Self::Reconstruction(ReconstructionError::Field(e)),
+        }
     }
 }
 impl fmt::Display for ModularSquareSolveError {
@@ -213,7 +244,7 @@ impl<'a> Problem<'a> {
         field: PrimeField,
         execution: &mut ExecutionBudget,
         integer: &mut BigIntBudget,
-    ) -> Result<Option<(u64, Vec<u64>)>> {
+    ) -> Result<Option<Vec<u64>>> {
         let n = self.n;
         let width = n.checked_add(self.k).ok_or(Error::ShapeOverflow)?;
         let count = n.checked_mul(width).ok_or(Error::ShapeOverflow)?;
@@ -274,14 +305,16 @@ impl<'a> Problem<'a> {
                 }
             }
         }
-        execution.work(self.b.len())?;
-        let mut numerators = execution.reserve(self.b.len())?;
+        let coordinates = self.b.len().checked_add(1).ok_or(Error::ShapeOverflow)?;
+        execution.work(coordinates)?;
+        let mut numerators = execution.reserve(coordinates)?;
         for row in 0..n {
             for col in n..width {
                 numerators.push(field.multiply(det, cells[row * width + col]));
             }
         }
-        Ok(Some((det, numerators)))
+        numerators.push(det);
+        Ok(Some(numerators))
     }
 
     // Independent forward elimination of coefficient residues only. The
@@ -479,42 +512,48 @@ pub(super) fn solve_square_with_budget(
     let threshold = bound.checked_mul_u64(2, integer)?;
     let mut accepted = execution.reserve(fields.len())?;
     let mut skipped = execution.reserve(fields.len())?;
-    let mut det = ModularReconstruction::new(fields.len(), integer)?;
-    execution.work(rhs.len())?;
-    let mut reconstruction = execution.reserve(rhs.len())?;
-    for _ in rhs {
-        reconstruction.push(ModularReconstruction::new(fields.len(), integer)?);
-    }
+    let coordinates = rhs.len().checked_add(1).ok_or(Error::ShapeOverflow)?;
+    let mut reconstruction = ModularBatchReconstruction::new(coordinates, fields.len(), integer)?;
     for &field in fields {
         execution.work(1)?;
-        let Some((residue, numerators)) = problem.evaluate(field, execution, integer)? else {
+        let Some(residues) = problem.evaluate(field, execution, integer)? else {
             skipped.push(field);
             continue;
         };
-        det.add_prime(field, residue, integer)?;
-        execution.work(numerators.len())?;
-        for (acc, residue) in reconstruction.iter_mut().zip(numerators) {
-            acc.add_prime(field, residue, integer)?;
-        }
+        // One complete observation: Cramer block followed by its determinant.
+        reconstruction.add_prime(field, &residues, integer)?;
         accepted.push(field);
-        if det.modulus_product().checked_cmp(&threshold, integer)? == Ordering::Greater {
+        if reconstruction
+            .modulus_product()
+            .checked_cmp(&threshold, integer)?
+            == Ordering::Greater
+        {
             break;
         }
     }
     let Some(&nonsingular_field) = accepted.first() else {
         return Err(ModularSquareSolveError::NoNonsingularPrime);
     };
-    if det.modulus_product().checked_cmp(&threshold, integer)? != Ordering::Greater {
+    if reconstruction
+        .modulus_product()
+        .checked_cmp(&threshold, integer)?
+        != Ordering::Greater
+    {
         return Err(ModularSquareSolveError::InsufficientModulus);
     }
-    let signed_det = det.reconstruct_signed(&bound, integer)?;
+    let mut numerators =
+        reconstruction.reconstruct_signed(BatchMagnitudeBounds::Uniform(&bound), integer)?;
+    // The width is rhs.len()+1 and reconstruct_signed returns that full block.
+    let signed_det = numerators
+        .pop()
+        .ok_or(ReconstructionError::ReplayMismatch)?;
     let negative = signed_det.is_negative();
     let denominator = signed_det.into_abs();
     execution.work(rhs.len())?;
-    let mut numerators = execution.reserve(rhs.len())?;
-    for acc in reconstruction {
-        let num = acc.reconstruct_signed(&bound, integer)?;
-        numerators.push(if negative { num.into_negated() } else { num });
+    if negative {
+        for num in &mut numerators {
+            *num = std::mem::replace(num, BigInt::zero()).into_negated();
+        }
     }
     let solution = ModularSquareSolution {
         denominator,

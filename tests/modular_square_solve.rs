@@ -302,3 +302,38 @@ fn exact_cumulative_limits_and_shape_admission() {
         .is_err()
     );
 }
+
+#[test]
+fn wide_negative_determinant_block_preserves_coordinate_order() {
+    // Diagonal determinant independently known; each coordinate numerator
+    // is B_ij * (|det|/A_ii). Negative first diagonal tests sign transfer.
+    let n = 8;
+    let k = 32;
+    let mut setup = budget();
+    let ds = [-31_i128, 37, 41, 43, 47, 53, 59, 61];
+    let det: i128 = ds.iter().product();
+    let a: Vec<_> = (0..n * n)
+        .map(|i| BigInt::from_i128(if i / n == i % n { ds[i / n] } else { 0 }, &mut setup).unwrap())
+        .collect();
+    let values: Vec<_> = (0..n * k).map(|i| (i as i128 - 123) * 5).collect();
+    let b: Vec<_> = values
+        .iter()
+        .map(|&v| BigInt::from_i128(v, &mut setup).unwrap())
+        .collect();
+    let r = solve_modular_square_integer_system(
+        n,
+        &a,
+        k,
+        &b,
+        &fields(),
+        ModularSquareSolveLimits::default(),
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(r.solution.denominator.try_to_i128(), Some(det.abs()));
+    for (i, num) in r.solution.numerators.iter().enumerate() {
+        assert_eq!(num.try_to_i128(), Some(values[i] * (det.abs() / ds[i / k])));
+    }
+    verify_modular_square_solution(n, &a, k, &b, &r.solution, Limits::default(), &mut budget())
+        .unwrap();
+}

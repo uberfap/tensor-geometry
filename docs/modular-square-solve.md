@@ -12,8 +12,9 @@ The caller supplies distinct validated `PrimeField` values. At each prime,
 one block Gauss–Jordan elimination is applied to `[A|B]`. Unnormalized
 pivots and row exchanges accumulate the determinant residue. If rank
 drops at this prime, the reduction is skipped. Otherwise the residues of
-`det(A) X` are the Cramer numerators, so independent CRT accumulators
-recover their actual integers.
+`det(A) X` are the Cramer numerators. One exact batch CRT accumulator
+recovers the row-major numerator block and the determinant together, sharing
+the field inverse and modulus product. The common-bound proof is unchanged.
 
 For row `i` use the conservative bound
 
@@ -26,8 +27,8 @@ matrix differs by replacing just one column of `A` with one of `B`'s
 columns, so its row sum also does not exceed `R_i`.
 The accumulated product of the nonsingular primes must be **strictly
 greater than `2M`** before reconstruction, regardless of the residue's
-apparent size. The constructor uses `ModularReconstruction::reconstruct_signed`
-and its direct congruence replay for the determinant and each numerator,
+apparent size. The constructor uses `ModularBatchReconstruction::reconstruct_signed`
+and its direct congruence replay for the entire determinant/Cramer block,
 then transfers the determinant's sign to all numerators.
 
 A caller can supply different primes to get a new result. A singular
@@ -55,13 +56,14 @@ cumulative logical modular / verification work and requested buffers,
 including all primes (with a separate supplied-prime cap). Integer
 allocation and execution buffer consumption are recorded independently.
 These are not real-time or process-RSS guarantees. The conservative
-bound can be excessive, and retaining a CRT accumulator for every RHS
-entry costs memory. This is a separate opt-in alternative; the existing
+bound can be excessive, and retaining complete observations and transactional
+replacement coordinates costs memory. This is a separate opt-in alternative; the existing
 dense rational and fraction-free backends are unchanged.
 
 Run:
 
     cargo run --locked --example modular_square_solve
+    cargo run --locked --example modular_square_solve -- --benchmark
     cargo test --locked --test modular_square_solve
     python tools/modular_square_solve_oracle.py --check
 
@@ -71,3 +73,16 @@ They include genuinely wide coefficients and exact negative determinant
 sign recovery. Checks also cover bad primes, positive common denominators,
 insufficient CRT, forged multiply-back and prime witnesses, malformed
 dimensions, and exact versus one-short cumulative resource limits.
+
+## Batched reconstruction accounting comparison
+
+On the deterministic `--benchmark` workload (order 8, 32 RHS columns),
+the scalar-CRT baseline and batched candidate use the same three accepted
+and three skipped primes and produce exactly the same determinant and
+all 256 Cramer numerators. With Rust 1.85 debug, the deterministic
+arithmetic work decreases from 190,551 to 112,993 (40.7%); the explicit
+execution work decreases from 33,395 to 32,374. Requested execution-buffer
+bytes decrease from 54,896 to 22,152, while requested arithmetic bytes
+increase from 169,720 to 180,208 due to transactional replacement blocks.
+The counters are logical resource charges, not elapsed time or RSS.
+Do not infer a general speedup from this one example.
