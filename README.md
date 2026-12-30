@@ -93,6 +93,10 @@ and independently checks a nonzero modular determinant and exact
 multiply-back. See [the development guide](docs/modular-square-solve.md)
 and [runnable example](examples/modular_square_solve.rs). No automatic
 dispatch or general singular affine-system claim.
+The separately opt-in [strategic square CRT solver](docs/modular-square-strategic.md)
+uses tighter column-L1 bounds or determinant-certified early exact
+multiply-back, with independent exact determinant verification. Existing
+strict square and rectangular defaults are unchanged.
 
 ## In development: rectangular rank, kernel and affine block solving
 

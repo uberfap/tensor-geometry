@@ -17,6 +17,11 @@
   and a weighted rational graph application included. No dependency,
   unsafe Rust, version or default-dispatch changes.
 
+- Opt-in strategic square CRT solves (#296): cheap tighter column L1 bounds
+  and optional determinant-certified early exact Cramer replay; independently
+  verify the exact determinant magnitude and rational solution. Existing
+  strict square and rectangular defaults remain unchanged; failed early
+  replay consumes the same cumulative resource budgets.
 
 - Integrated batched determinant/Cramer reconstruction into the opt-in
   square and rectangular modular integer solvers. Added certified exact
