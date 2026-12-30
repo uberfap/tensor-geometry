@@ -220,3 +220,301 @@ fn original_rational_replay_and_full_affine_materialization() {
     r.integer.execution_work = usize::MAX;
     verify(&r).unwrap();
 }
+
+#[test]
+fn exact_and_one_short_rational_rectangular_stage_limits() {
+    use tensor_geometry::explicit::Limits;
+    use tensor_geometry::modular_reconstruction::{
+        materialize_modular_rational_rectangular_solution,
+        verify_modular_rational_rectangular_solution,
+    };
+    let a = rats(&[(2, 3), (4, 3), (5, 7), (10, 7)]);
+    let b = rats(&[(2, 1), (2, 1), (15, 7), (1, 1)]);
+    let input = ModularRationalRectangularSystem {
+        rows: 2,
+        columns: 2,
+        coefficient: &a,
+        rhs_columns: 2,
+        rhs: &b,
+    };
+    let p = [field(101), field(103)];
+    let l = ModularRectangularSolveLimits::default();
+    let il = BigIntLimits::default();
+    let run =
+        |l, il| solve_modular_rational_rectangular_system(input, &p, l, &mut BigIntBudget::new(il));
+    let r = run(l, il).unwrap();
+    let exact = ModularRectangularSolveLimits {
+        execution: Limits {
+            max_work: r.execution_work,
+            max_bytes: r.requested_bytes,
+            ..Limits::default()
+        },
+        ..l
+    };
+    let ie = BigIntLimits {
+        max_work: r.arithmetic_work,
+        max_bytes: r.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(run(exact, ie).unwrap(), r);
+    let work = ModularRectangularSolveLimits {
+        execution: Limits {
+            max_work: r.execution_work - 1,
+            ..exact.execution
+        },
+        ..exact
+    };
+    let bytes = ModularRectangularSolveLimits {
+        execution: Limits {
+            max_bytes: r.requested_bytes - 1,
+            ..exact.execution
+        },
+        ..exact
+    };
+    assert!(run(work, ie).is_err());
+    assert!(run(bytes, ie).is_err());
+    assert!(
+        run(
+            exact,
+            BigIntLimits {
+                max_work: r.arithmetic_work - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            exact,
+            BigIntLimits {
+                max_bytes: r.arithmetic_requested_bytes - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+
+    let verify = |l, il| {
+        verify_modular_rational_rectangular_solution(input, &r, l, &mut BigIntBudget::new(il))
+    };
+    let v = verify(Limits::default(), il).unwrap();
+    let exact = Limits {
+        max_work: v.execution_work,
+        max_bytes: v.requested_bytes,
+        ..Limits::default()
+    };
+    let ie = BigIntLimits {
+        max_work: v.arithmetic_work,
+        max_bytes: v.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(verify(exact, ie).unwrap(), v);
+    assert!(
+        verify(
+            Limits {
+                max_work: v.execution_work - 1,
+                ..exact
+            },
+            ie
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            Limits {
+                max_bytes: v.requested_bytes - 1,
+                ..exact
+            },
+            ie
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            exact,
+            BigIntLimits {
+                max_work: v.arithmetic_work - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            exact,
+            BigIntLimits {
+                max_bytes: v.arithmetic_requested_bytes - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+
+    let materialize = |l, il| {
+        materialize_modular_rational_rectangular_solution(input, &r, l, &mut BigIntBudget::new(il))
+    };
+    let m = materialize(Limits::default(), il).unwrap();
+    let exact = Limits {
+        max_work: m.execution_work,
+        max_bytes: m.requested_bytes,
+        ..Limits::default()
+    };
+    let ie = BigIntLimits {
+        max_work: m.arithmetic_work,
+        max_bytes: m.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(materialize(exact, ie).unwrap(), m);
+    assert!(
+        materialize(
+            Limits {
+                max_work: m.execution_work - 1,
+                ..exact
+            },
+            ie
+        )
+        .is_err()
+    );
+    assert!(
+        materialize(
+            Limits {
+                max_bytes: m.requested_bytes - 1,
+                ..exact
+            },
+            ie
+        )
+        .is_err()
+    );
+    assert!(
+        materialize(
+            exact,
+            BigIntLimits {
+                max_work: m.arithmetic_work - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        materialize(
+            exact,
+            BigIntLimits {
+                max_bytes: m.arithmetic_requested_bytes - 1,
+                ..ie
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn one_limb_primitive_row_and_compact_rank_zero_do_not_expand_kernel() {
+    use tensor_geometry::explicit::{Error, Limits, Resource};
+    use tensor_geometry::modular_reconstruction::{
+        ModularRationalRectangularError as E, ModularRectangularSolveError as IE,
+        materialize_modular_rational_rectangular_solution,
+        verify_modular_rational_rectangular_solution,
+    };
+    let a = rats(&[(1i128 << 31, 3), (1i128 << 31, 5)]);
+    let input = ModularRationalRectangularSystem {
+        rows: 1,
+        columns: 2,
+        coefficient: &a,
+        rhs_columns: 0,
+        rhs: &[],
+    };
+    let il = BigIntLimits {
+        max_limbs: 1,
+        ..BigIntLimits::default()
+    };
+    let r = solve_modular_rational_rectangular_system(
+        input,
+        &[field(17)],
+        ModularRectangularSolveLimits::default(),
+        &mut BigIntBudget::new(il),
+    )
+    .unwrap();
+    assert_eq!(r.row_scales, rats(&[(1i128 << 31, 15)]));
+    assert_eq!(r.integer.solution.rank(), 1);
+    verify_modular_rational_rectangular_solution(
+        input,
+        &r,
+        Limits::default(),
+        &mut BigIntBudget::new(il),
+    )
+    .unwrap();
+
+    let a = rats(&[(0, 1); 2048]);
+    let input = ModularRationalRectangularSystem {
+        rows: 1,
+        columns: 2048,
+        coefficient: &a,
+        rhs_columns: 0,
+        rhs: &[],
+    };
+    let limits = Limits {
+        max_entries: 2048,
+        ..Limits::default()
+    };
+    let r = solve_modular_rational_rectangular_system(
+        input,
+        &[],
+        ModularRectangularSolveLimits {
+            execution: limits,
+            ..ModularRectangularSolveLimits::default()
+        },
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(r.integer.solution.rank(), 0);
+    assert!(r.integer.solution.numerators.is_empty());
+    verify_modular_rational_rectangular_solution(input, &r, limits, &mut budget()).unwrap();
+    assert_eq!(
+        materialize_modular_rational_rectangular_solution(input, &r, limits, &mut budget())
+            .unwrap_err(),
+        E::Integer(IE::Storage(Error::LimitExceeded(Resource::Entries)))
+    );
+}
+
+#[test]
+fn rational_rectangular_bad_fields_and_shapes_precede_clearing() {
+    use tensor_geometry::explicit::Error;
+    use tensor_geometry::modular_reconstruction::{
+        ModularRationalRectangularError as E, ModularRectangularSolveError as IE,
+    };
+    let a = rats(&[(1, 65537), (1, 65539)]);
+    let input = ModularRationalRectangularSystem {
+        rows: 1,
+        columns: 2,
+        coefficient: &a,
+        rhs_columns: 0,
+        rhs: &[],
+    };
+    let il = BigIntLimits {
+        max_limbs: 1,
+        ..BigIntLimits::default()
+    };
+    let l = ModularRectangularSolveLimits::default();
+    assert_eq!(
+        solve_modular_rational_rectangular_system(
+            input,
+            &[field(5), field(5)],
+            l,
+            &mut BigIntBudget::new(il)
+        )
+        .unwrap_err(),
+        E::Integer(IE::DuplicatePrime(5))
+    );
+    let bad = ModularRationalRectangularSystem {
+        columns: 3,
+        ..input
+    };
+    assert_eq!(
+        solve_modular_rational_rectangular_system(bad, &[], l, &mut BigIntBudget::new(il))
+            .unwrap_err(),
+        E::Storage(Error::EntryCountMismatch {
+            expected: 3,
+            actual: 2
+        })
+    );
+}
