@@ -98,14 +98,14 @@ Existing scalar and tensor execution dispatch are unchanged.
 use tensor_geometry::bigint::{BigInt, BigIntBudget, BigIntLimits};
 use tensor_geometry::modular_reconstruction::{BatchMagnitudeBounds, ModularBatchReconstruction};
 let mut budget = BigIntBudget::new(BigIntLimits::default());
-let mut crt = ModularBatchReconstruction::new(2, 2, &mut budget)?;
-crt.add_congruence(5, &[2, 1], &mut budget)?;
-crt.add_congruence(7, &[6, 4], &mut budget)?;
-let bound = BigInt::from_u64(11, &mut budget)?;
-let values = crt.reconstruct_signed(BatchMagnitudeBounds::Uniform(&bound), &mut budget)?;
+let mut crt = ModularBatchReconstruction::new(2, 2, &mut budget).unwrap();
+crt.add_congruence(5, &[2, 1], &mut budget).unwrap();
+crt.add_congruence(7, &[6, 4], &mut budget).unwrap();
+let bound = BigInt::from_u64(11, &mut budget).unwrap();
+let values = crt.reconstruct_signed(BatchMagnitudeBounds::Uniform(&bound), &mut budget).unwrap();
 assert_eq!(values[0].try_to_i128(), Some(-8));
 assert_eq!(values[1].try_to_i128(), Some(11));
-crt.verify_signed(&values, BatchMagnitudeBounds::Uniform(&bound), &mut budget)?;
+crt.verify_signed(&values, BatchMagnitudeBounds::Uniform(&bound), &mut budget).unwrap();
 ```
 
 ## In development: finite tree-metric certificates
