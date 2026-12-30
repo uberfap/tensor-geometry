@@ -18,7 +18,8 @@ pub use batch::{
 };
 pub use big_determinant::{
     ModularIntegerDeterminant, ModularIntegerDeterminantError, ModularIntegerDeterminantLimits,
-    determinant_modular_integer_matrix,
+    ModularIntegerDeterminantVerification, determinant_modular_integer_matrix,
+    verify_modular_integer_determinant,
 };
 pub use determinant::{
     DeterminantReconstruction, DeterminantReconstructionError, DeterminantReconstructionLimits,

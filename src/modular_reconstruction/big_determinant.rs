@@ -36,6 +36,15 @@ pub struct ModularIntegerDeterminant {
     pub arithmetic_requested_bytes: usize,
 }
 
+/// Independent determinant certificate verification costs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModularIntegerDeterminantVerification {
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
 /// Failure to construct or independently verify a BigInt determinant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -342,4 +351,85 @@ pub(super) fn determinant_with_budget(
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })
+}
+
+/// Recompute a trusted matrix magnitude bound and every supplied field
+/// determinant, check strict signed uniqueness, and verify the candidate
+/// directly through its signed residues. No CRT reconstruction, saved
+/// counters, original prime order or minimal-prefix claim is trusted.
+/// A larger valid supplied bound is accepted when it is at least the
+/// trusted bound and its modulus product still proves strict uniqueness.
+pub fn verify_modular_integer_determinant(
+    order: usize,
+    entries: &[BigInt],
+    candidate: &ModularIntegerDeterminant,
+    limits: ModularIntegerDeterminantLimits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularIntegerDeterminantVerification> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut execution = ExecutionBudget::new(limits.execution);
+    verify_determinant_with_budget(
+        order,
+        entries,
+        candidate,
+        limits.max_primes,
+        &mut execution,
+        integer,
+    )?;
+    let (requested_bytes, execution_work) = execution.usage();
+    Ok(ModularIntegerDeterminantVerification {
+        execution_work,
+        requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+pub(super) fn verify_determinant_with_budget(
+    order: usize,
+    entries: &[BigInt],
+    candidate: &ModularIntegerDeterminant,
+    max_primes: usize,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<()> {
+    let zero = admit(order, entries, execution, integer)?;
+    validate_determinant_fields(&candidate.accepted_fields, max_primes, execution)?;
+    let bound = magnitude_bound(order, entries, zero, execution, integer)?;
+    if candidate.magnitude_bound.checked_cmp(&bound, integer)? == Ordering::Less {
+        return Err(ModularIntegerDeterminantError::MagnitudeBoundMismatch);
+    }
+    if candidate
+        .determinant
+        .checked_cmp_abs(&candidate.magnitude_bound, integer)?
+        == Ordering::Greater
+    {
+        return Err(ModularIntegerDeterminantError::DeterminantOutOfBound);
+    }
+    let mut product = BigInt::from_u64(1, integer)?;
+    execution.work(candidate.accepted_fields.len())?;
+    for &f in &candidate.accepted_fields {
+        product = product.checked_mul_u64(f.modulus(), integer)?;
+    }
+    if product.checked_cmp(&candidate.modulus_product, integer)? != Ordering::Equal {
+        return Err(ModularIntegerDeterminantError::ModulusProductMismatch);
+    }
+    if product.checked_cmp(
+        &candidate.magnitude_bound.checked_mul_u64(2, integer)?,
+        integer,
+    )? != Ordering::Greater
+    {
+        return Err(ModularIntegerDeterminantError::InsufficientModulus);
+    }
+    for &f in &candidate.accepted_fields {
+        if residue(order, entries, f, execution, integer)?
+            != candidate.determinant.mod_u64(f.modulus(), integer)?
+        {
+            return Err(ModularIntegerDeterminantError::ResidueMismatch {
+                modulus: f.modulus(),
+            });
+        }
+    }
+    Ok(())
 }

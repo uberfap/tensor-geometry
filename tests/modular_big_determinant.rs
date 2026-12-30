@@ -83,3 +83,42 @@ fn general_singular_determinant_requires_strict_modulus_but_literal_zero_does_no
         E::DuplicatePrime(5)
     );
 }
+#[test]
+fn determinant_verifier_replays_signed_residues_and_rejects_forged_evidence() {
+    use tensor_geometry::modular_reconstruction::verify_modular_integer_determinant;
+    let a = ints(&[0, 3, 5, 0]);
+    let fields = fields(&[3, 5, 7, 11]);
+    let l = ModularIntegerDeterminantLimits::default();
+    let run = || determinant_modular_integer_matrix(2, &a, &fields, l, &mut budget()).unwrap();
+    let verify = |r: &_| verify_modular_integer_determinant(2, &a, r, l, &mut budget());
+    let mut r = run();
+    verify(&r).unwrap();
+    r.accepted_fields.reverse();
+    r.execution_work = 0;
+    verify(&r).unwrap();
+    r.magnitude_bound = ints(&[16]).pop().unwrap(); // strict larger valid bound
+    verify(&r).unwrap();
+    r.determinant = r.determinant.into_negated();
+    assert!(matches!(verify(&r), Err(E::ResidueMismatch { .. })));
+    let mut r = run();
+    r.magnitude_bound = ints(&[14]).pop().unwrap();
+    assert_eq!(verify(&r), Err(E::MagnitudeBoundMismatch));
+    let mut r = run();
+    r.determinant = ints(&[16]).pop().unwrap();
+    assert_eq!(verify(&r), Err(E::DeterminantOutOfBound));
+    let mut r = run();
+    r.modulus_product = ints(&[106]).pop().unwrap();
+    assert_eq!(verify(&r), Err(E::ModulusProductMismatch));
+    let mut r = run();
+    r.accepted_fields = fields[..2].to_vec();
+    r.modulus_product = ints(&[15]).pop().unwrap();
+    assert_eq!(verify(&r), Err(E::InsufficientModulus));
+    r.accepted_fields.push(fields[0]);
+    assert_eq!(verify(&r), Err(E::DuplicatePrime(3)));
+    let a = ints(&[1, 0, 2, 0]);
+    let r = determinant_modular_integer_matrix(2, &a, &[], l, &mut budget()).unwrap();
+    verify_modular_integer_determinant(2, &a, &r, l, &mut budget()).unwrap();
+    assert!(
+        verify_modular_integer_determinant(2, &ints(&[1, 1, 2, 1]), &r, l, &mut budget()).is_err()
+    );
+}
