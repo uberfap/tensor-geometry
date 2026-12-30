@@ -440,18 +440,32 @@ pub fn solve_modular_square_integer_system(
     limits: ModularSquareSolveLimits,
     integer: &mut BigIntBudget,
 ) -> Result<ModularSquareSolve> {
-    let start_work = integer.work_used();
-    let start_bytes = integer.bytes_used();
     let mut execution = ExecutionBudget::new(limits.execution);
-    let problem = Problem::new(
-        order,
-        coefficient,
-        rhs_columns,
-        rhs,
+    solve_square_with_budget(
+        (order, coefficient, rhs_columns, rhs),
+        fields,
+        limits.max_primes,
         &mut execution,
         integer,
-    )?;
-    if fields.len() > limits.max_primes {
+    )
+}
+
+// A rectangular solve reuses this core after selecting an exact pivot minor.
+// Both calls share the same execution and integer budget; there is no reset
+// between discovery, reconstruction, and all-row verification.
+pub(super) fn solve_square_with_budget(
+    shape_and_entries: (usize, &[BigInt], usize, &[BigInt]),
+    fields: &[PrimeField],
+    max_primes: usize,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<ModularSquareSolve> {
+    let (order, coefficient, rhs_columns, rhs) = shape_and_entries;
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let (start_execution_bytes, start_execution_work) = execution.usage();
+    let problem = Problem::new(order, coefficient, rhs_columns, rhs, execution, integer)?;
+    if fields.len() > max_primes {
         return Err(ModularSquareSolveError::TooManyPrimes);
     }
     execution.entries(fields.len())?;
@@ -461,7 +475,7 @@ pub fn solve_modular_square_integer_system(
             return Err(ModularSquareSolveError::DuplicatePrime(f.modulus()));
         }
     }
-    let bound = problem.magnitude_bound(&mut execution, integer)?;
+    let bound = problem.magnitude_bound(execution, integer)?;
     let threshold = bound.checked_mul_u64(2, integer)?;
     let mut accepted = execution.reserve(fields.len())?;
     let mut skipped = execution.reserve(fields.len())?;
@@ -473,7 +487,7 @@ pub fn solve_modular_square_integer_system(
     }
     for &field in fields {
         execution.work(1)?;
-        let Some((residue, numerators)) = problem.evaluate(field, &mut execution, integer)? else {
+        let Some((residue, numerators)) = problem.evaluate(field, execution, integer)? else {
             skipped.push(field);
             continue;
         };
@@ -507,15 +521,15 @@ pub fn solve_modular_square_integer_system(
         numerators,
         nonsingular_field,
     };
-    problem.verify(&solution, &mut execution, integer)?;
+    problem.verify(&solution, execution, integer)?;
     let (requested_bytes, execution_work) = execution.usage();
     Ok(ModularSquareSolve {
         solution,
         magnitude_bound: bound,
         accepted_fields: accepted,
         skipped_fields: skipped,
-        execution_work,
-        requested_bytes,
+        execution_work: execution_work - start_execution_work,
+        requested_bytes: requested_bytes - start_execution_bytes,
         arithmetic_work: integer.work_used() - start_work,
         arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
     })

@@ -6,10 +6,17 @@ use crate::bigint::{BigInt, BigIntBudget, BigIntError};
 use crate::explicit::{PrimeField, PrimeFieldError};
 
 mod determinant;
+mod rectangular_solve;
 mod square_solve;
 pub use determinant::{
     DeterminantReconstruction, DeterminantReconstructionError, DeterminantReconstructionLimits,
     LaplacianMinorDeterminantError,
+};
+pub use rectangular_solve::{
+    ModularAffineSolutions, ModularRankDiscovery, ModularRectangularSolution,
+    ModularRectangularSolve, ModularRectangularSolveError, ModularRectangularSolveLimits,
+    ModularRectangularSystem, materialize_modular_rectangular_solution,
+    solve_modular_rectangular_integer_system, verify_modular_rectangular_solution,
 };
 pub use square_solve::{
     ModularSquareSolution, ModularSquareSolve, ModularSquareSolveError, ModularSquareSolveLimits,
