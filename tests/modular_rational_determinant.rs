@@ -354,3 +354,49 @@ fn determinant_pipeline_cumulative_resource_caps() {
         );
     }
 }
+
+#[test]
+fn structural_zero_certificate_does_not_allocate_another_dense_matrix() {
+    use tensor_geometry::explicit::Limits;
+    use tensor_geometry::modular_reconstruction::{
+        materialize_modular_rational_determinant, verify_modular_rational_determinant,
+    };
+    let n = 128;
+    let a: Vec<_> = (0..n * n)
+        .map(|k| {
+            let i = k / n;
+            let j = k % n;
+            // First two rows share their only column. All columns are present.
+            let (num, den) = if (i < 2 && j == 0) || (i >= 2 && (j == i || j == 1)) {
+                (1, 7)
+            } else {
+                (0, 1)
+            };
+            BigRational::from_i128(num, den, &mut budget()).unwrap()
+        })
+        .collect();
+    let l = ModularIntegerDeterminantLimits {
+        max_primes: 0,
+        execution: Limits {
+            max_entries: n * n,
+            max_bytes: 16 * 1024,
+            ..Limits::default()
+        },
+    };
+    let r = determinant_modular_rational_matrix(n, &a, &[], l, &mut budget()).unwrap();
+    assert!(r.integer.determinant.is_zero());
+    assert_eq!(r.row_scales.len(), n);
+    assert!(r.integer.accepted_fields.is_empty());
+    verify_modular_rational_determinant(n, &a, &r, l, &mut budget()).unwrap();
+    assert!(
+        materialize_modular_rational_determinant(&r, l.execution, &mut budget())
+            .unwrap()
+            .determinant
+            .is_zero()
+    );
+    assert!(r.requested_bytes < 16 * 1024);
+    eprintln!(
+        "128-square structural zero requests {} explicit bytes; no dense integer surrogate",
+        r.requested_bytes
+    );
+}

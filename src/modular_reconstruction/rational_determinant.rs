@@ -156,9 +156,10 @@ fn clear_supported_rows(
 ) -> Result<(Vec<BigInt>, Vec<BigRational>, Option<SupportPlan>)> {
     let support =
         determinant_support_plan(order, |i, j| !entries[i * order + j].is_zero(), execution)?;
-    let mut primitive = execution.reserve(entries.len())?;
+    let mut primitive = Vec::new();
     let mut scales = execution.reserve(order)?;
     if let Some(ref plan) = support {
+        primitive = execution.reserve(entries.len())?;
         let (rows, columns) = plan.block_map(order, execution)?;
         for (i, row) in entries.chunks_exact(order).enumerate() {
             execution.loop_work(order, 3)?;
@@ -179,8 +180,8 @@ fn clear_supported_rows(
             scales.push(BigRational::from_ratio(&content, &lcm, integer)?);
         }
     } else {
-        execution.work(entries.len())?;
-        primitive.resize_with(entries.len(), BigInt::zero);
+        // The numeric core with no support plan has bound and every
+        // field residue identically zero. Do not materialize N² zeros.
         execution.work(order)?;
         let one = BigInt::from_u64(1, integer)?;
         for _ in 0..order {
