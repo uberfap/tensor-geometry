@@ -35,6 +35,7 @@ jobs:
       - run: cargo +stable doc --workspace --locked --no-deps
       - run: python tools/independent_numeric_oracles.py --check
       - run: python tools/alpha2_decimal_oracle.py --check
+      - run: python .github/scripts/test_verify_package.py
       - run: python .github/scripts/verify_package.py
       - name: Fetch the published stable and alpha compatibility baselines
         run: git fetch --no-tags --depth=1 origin 3c93737e6ca7524a67ac64bdbbb6c412d710910a 88993e1a93db284091d920d1029447f4359c6657 a8756b752997f97322b5949a95abebdb7861e952 dd72c317ccb93d8491c057b0c3a496c4b8341b82 0aa0564e82ba4ba87a6cb28517790f2f40f999ca
