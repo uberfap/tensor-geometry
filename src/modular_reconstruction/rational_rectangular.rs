@@ -257,22 +257,22 @@ pub fn solve_modular_rational_rectangular_system(
     })
 }
 
-fn trusted_rows(
+pub(super) fn trusted_rows(
     system: ModularRationalRectangularSystem<'_>,
-    candidate: &ModularRationalRectangularSolve,
+    scales: &[BigRational],
     execution: &mut ExecutionBudget,
     integer: &mut BigIntBudget,
 ) -> Result<ClearedRows> {
     admit_system(system, execution, integer)?;
-    if candidate.row_scales.len() != system.rows {
+    if scales.len() != system.rows {
         return Err(ModularRationalRectangularError::RowScaleCountMismatch {
             expected: system.rows,
-            actual: candidate.row_scales.len(),
+            actual: scales.len(),
         });
     }
     let cleared = clear_rows(system, execution, integer)?;
     execution.work(system.rows)?;
-    for (row, (actual, expected)) in candidate.row_scales.iter().zip(&cleared.scales).enumerate() {
+    for (row, (actual, expected)) in scales.iter().zip(&cleared.scales).enumerate() {
         admit_rational(actual, integer)?;
         if actual
             .numerator()
@@ -303,7 +303,7 @@ pub fn verify_modular_rational_rectangular_solution(
     let start_work = integer.work_used();
     let start_bytes = integer.bytes_used();
     let mut execution = ExecutionBudget::new(limits);
-    let cleared = trusted_rows(system, candidate, &mut execution, integer)?;
+    let cleared = trusted_rows(system, &candidate.row_scales, &mut execution, integer)?;
     verify_with_budget(
         cleared.system(system),
         &candidate.integer.solution,
@@ -332,7 +332,7 @@ pub fn materialize_modular_rational_rectangular_solution(
     let start_work = integer.work_used();
     let start_bytes = integer.bytes_used();
     let mut execution = ExecutionBudget::new(limits);
-    let cleared = trusted_rows(system, candidate, &mut execution, integer)?;
+    let cleared = trusted_rows(system, &candidate.row_scales, &mut execution, integer)?;
     let affine = materialize_with_budget(
         cleared.system(system),
         &candidate.integer.solution,

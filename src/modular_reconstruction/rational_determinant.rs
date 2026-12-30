@@ -2,8 +2,10 @@
 use super::{
     ModularIntegerDeterminant, ModularIntegerDeterminantError, ModularIntegerDeterminantLimits,
     ModularRationalRectangularError, ModularRationalRectangularSystem,
-    big_determinant::{determinant_with_budget, validate_determinant_fields},
-    rational_rectangular::{admit_system, clear_rows},
+    big_determinant::{
+        determinant_with_budget, validate_determinant_fields, verify_determinant_with_budget,
+    },
+    rational_rectangular::{admit_system, clear_rows, trusted_rows},
 };
 use crate::{
     big_rational::BigRational,
@@ -29,6 +31,15 @@ pub struct ModularRationalDeterminant {
     pub arithmetic_requested_bytes: usize,
 }
 
+/// Independent rational determinant certificate replay costs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModularRationalDeterminantVerification {
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
 /// Failure to complete a rational determinant operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -43,7 +54,15 @@ pub enum ModularRationalDeterminantError {
 }
 impl From<ModularRationalRectangularError> for ModularRationalDeterminantError {
     fn from(e: ModularRationalRectangularError) -> Self {
-        Self::RowScaling(e)
+        match e {
+            ModularRationalRectangularError::RowScaleCountMismatch { expected, actual } => {
+                Self::ScaleCountMismatch { expected, actual }
+            }
+            ModularRationalRectangularError::RowScaleMismatch { row } => {
+                Self::ScaleMismatch { row }
+            }
+            other => Self::RowScaling(other),
+        }
     }
 }
 impl From<ModularIntegerDeterminantError> for ModularRationalDeterminantError {
@@ -132,6 +151,55 @@ pub fn determinant_modular_rational_matrix(
         order,
         integer: inner,
         row_scales: cleared.scales,
+        execution_work,
+        requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+/// Recompute the primitive integer rows and the exact positive canonical
+/// row scales from trusted inputs, then independently verify the signed
+/// determinant by field replay and strict CRT uniqueness. Neither the
+/// supplied row scales nor construction counters are trusted. A product
+/// of denominators is not needed to verify the factored rational value.
+pub fn verify_modular_rational_determinant(
+    order: usize,
+    entries: &[BigRational],
+    candidate: &ModularRationalDeterminant,
+    limits: ModularIntegerDeterminantLimits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularRationalDeterminantVerification> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut execution = ExecutionBudget::new(limits.execution);
+    if candidate.order != order {
+        return Err(ModularRationalDeterminantError::OrderMismatch {
+            expected: order,
+            actual: candidate.order,
+        });
+    }
+    validate_determinant_fields(
+        &candidate.integer.accepted_fields,
+        limits.max_primes,
+        &mut execution,
+    )?;
+    let cleared = trusted_rows(
+        square_system(order, entries),
+        &candidate.row_scales,
+        &mut execution,
+        integer,
+    )?;
+    verify_determinant_with_budget(
+        order,
+        &cleared.a,
+        &candidate.integer,
+        limits.max_primes,
+        &mut execution,
+        integer,
+    )?;
+    let (requested_bytes, execution_work) = execution.usage();
+    Ok(ModularRationalDeterminantVerification {
         execution_work,
         requested_bytes,
         arithmetic_work: integer.work_used() - start_work,

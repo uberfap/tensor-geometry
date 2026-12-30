@@ -52,3 +52,40 @@ fn rational_content_removed_before_clearing_and_singular_fields_admitted() {
         determinant_modular_rational_matrix(2, &a, &fields(&[3, 3]), l, &mut budget()).is_err()
     );
 }
+
+#[test]
+fn rational_determinant_replays_original_row_scales_and_integer_sign() {
+    use tensor_geometry::modular_reconstruction::verify_modular_rational_determinant;
+    let a = rats(&[(2, 3), (4, 3), (10, 7), (5, 7)]);
+    let limits = ModularIntegerDeterminantLimits::default();
+    let run = || {
+        determinant_modular_rational_matrix(2, &a, &fields(&[3, 5, 7]), limits, &mut budget())
+            .unwrap()
+    };
+    let verify = |r: &_| verify_modular_rational_determinant(2, &a, r, limits, &mut budget());
+    let mut r = run();
+    verify(&r).unwrap();
+    r.integer.accepted_fields.reverse();
+    r.execution_work = 0;
+    verify(&r).unwrap();
+    r.row_scales[0] = rats(&[(1, 3)]).pop().unwrap();
+    // Even an algebraically compensated representation is noncanonical.
+    r.integer.determinant = r
+        .integer
+        .determinant
+        .checked_mul_u64(2, &mut budget())
+        .unwrap();
+    assert!(verify(&r).is_err());
+    let mut r = run();
+    r.order = 3;
+    assert!(verify(&r).is_err());
+    let mut r = run();
+    r.row_scales.pop();
+    assert!(verify(&r).is_err());
+    let mut r = run();
+    r.integer.determinant = r.integer.determinant.into_negated();
+    assert!(verify(&r).is_err());
+    let r = run();
+    let other = rats(&[(2, 3), (4, 3), (5, 7), (10, 7)]);
+    assert!(verify_modular_rational_determinant(2, &other, &r, limits, &mut budget()).is_err());
+}
