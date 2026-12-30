@@ -1,19 +1,22 @@
 //! Exact rational affine systems through primitive joint row clearing.
 use super::{
-    ModularRectangularSolve, ModularRectangularSolveError, ModularRectangularSolveLimits,
-    ModularRectangularSystem,
-    rectangular_solve::{solve_rectangular_numeric, validate_rectangular_fields},
+    ModularAffineSolutions, ModularRectangularSolve, ModularRectangularSolveError,
+    ModularRectangularSolveLimits, ModularRectangularSystem,
+    rectangular_solve::{
+        materialize_with_budget, solve_rectangular_numeric, validate_rectangular_fields,
+        verify_with_budget,
+    },
 };
 use crate::{
     big_rational::BigRational,
     bigint::{BigInt, BigIntBudget, BigIntError},
-    explicit::{Error as TensorError, ExecutionBudget, PrimeField},
+    explicit::{Error as TensorError, ExecutionBudget, Limits, PrimeField},
     rational_scale::{
         RationalScaleError, admit_rational, integer_content, primitive_rational_coefficient,
         rational_lcm,
     },
 };
-use std::{error, fmt};
+use std::{cmp::Ordering, error, fmt};
 
 /// Borrowed dense arbitrary-precision rational coefficient matrix and
 /// optional block of right-hand sides, in row-major order. Positive
@@ -44,6 +47,27 @@ pub struct ModularRationalRectangularSolve {
     pub arithmetic_requested_bytes: usize,
 }
 
+/// Independent trusted-input rank/affine certificate verification costs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModularRationalRectangularVerification {
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
+/// Verified full kernel/particular vectors in the original variable order.
+/// Coordinates retain the positive common denominator of the compact
+/// witness; row scales never need to be multiplied into these coordinates.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ModularRationalAffineMaterialization {
+    pub affine: ModularAffineSolutions,
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
 /// Failure to complete a rational rectangular CRT operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -51,6 +75,8 @@ pub enum ModularRationalRectangularError {
     Storage(TensorError),
     Scale(RationalScaleError),
     Integer(ModularRectangularSolveError),
+    RowScaleCountMismatch { expected: usize, actual: usize },
+    RowScaleMismatch { row: usize },
 }
 impl From<TensorError> for ModularRationalRectangularError {
     fn from(e: TensorError) -> Self {
@@ -78,6 +104,13 @@ impl fmt::Display for ModularRationalRectangularError {
             Self::Storage(e) => e.fmt(out),
             Self::Scale(e) => e.fmt(out),
             Self::Integer(e) => e.fmt(out),
+            Self::RowScaleCountMismatch { expected, actual } => write!(
+                out,
+                "expected {expected} rational row scales, received {actual}"
+            ),
+            Self::RowScaleMismatch { row } => {
+                write!(out, "rational row scale mismatch at row {row}")
+            }
         }
     }
 }
@@ -87,6 +120,7 @@ impl error::Error for ModularRationalRectangularError {
             Self::Storage(e) => Some(e),
             Self::Scale(e) => Some(e),
             Self::Integer(e) => Some(e),
+            Self::RowScaleMismatch { .. } | Self::RowScaleCountMismatch { .. } => None,
         }
     }
 }
@@ -216,6 +250,98 @@ pub fn solve_modular_rational_rectangular_system(
     Ok(ModularRationalRectangularSolve {
         integer: inner,
         row_scales: cleared.scales,
+        execution_work,
+        requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+fn trusted_rows(
+    system: ModularRationalRectangularSystem<'_>,
+    candidate: &ModularRationalRectangularSolve,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<ClearedRows> {
+    admit_system(system, execution, integer)?;
+    if candidate.row_scales.len() != system.rows {
+        return Err(ModularRationalRectangularError::RowScaleCountMismatch {
+            expected: system.rows,
+            actual: candidate.row_scales.len(),
+        });
+    }
+    let cleared = clear_rows(system, execution, integer)?;
+    execution.work(system.rows)?;
+    for (row, (actual, expected)) in candidate.row_scales.iter().zip(&cleared.scales).enumerate() {
+        admit_rational(actual, integer)?;
+        if actual
+            .numerator()
+            .checked_cmp(expected.numerator(), integer)?
+            != Ordering::Equal
+            || actual
+                .denominator()
+                .checked_cmp(expected.denominator(), integer)?
+                != Ordering::Equal
+        {
+            return Err(ModularRationalRectangularError::RowScaleMismatch { row });
+        }
+    }
+    Ok(cleared)
+}
+
+/// Independently clear the original rational augmented rows, compare the
+/// canonical row scale evidence, and verify exact rank, kernel, selected
+/// row coordinates and every RHS classification using the integer witness.
+/// No rank search or CRT reconstruction is repeated. The checked row
+/// scaling is invertible over Q, so replay certifies the original system.
+pub fn verify_modular_rational_rectangular_solution(
+    system: ModularRationalRectangularSystem<'_>,
+    candidate: &ModularRationalRectangularSolve,
+    limits: Limits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularRationalRectangularVerification> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut execution = ExecutionBudget::new(limits);
+    let cleared = trusted_rows(system, candidate, &mut execution, integer)?;
+    verify_with_budget(
+        cleared.system(system),
+        &candidate.integer.solution,
+        &mut execution,
+        integer,
+    )?;
+    let (requested_bytes, execution_work) = execution.usage();
+    Ok(ModularRationalRectangularVerification {
+        execution_work,
+        requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}
+
+/// Verify the compact rational witness against its original trusted
+/// inputs, then explicitly materialize the full common-denominator
+/// kernel and each consistent particular vector. No row scale product
+/// or repeated clearing is needed; all stages share one budget.
+pub fn materialize_modular_rational_rectangular_solution(
+    system: ModularRationalRectangularSystem<'_>,
+    candidate: &ModularRationalRectangularSolve,
+    limits: Limits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularRationalAffineMaterialization> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut execution = ExecutionBudget::new(limits);
+    let cleared = trusted_rows(system, candidate, &mut execution, integer)?;
+    let affine = materialize_with_budget(
+        cleared.system(system),
+        &candidate.integer.solution,
+        &mut execution,
+        integer,
+    )?;
+    let (requested_bytes, execution_work) = execution.usage();
+    Ok(ModularRationalAffineMaterialization {
+        affine,
         execution_work,
         requested_bytes,
         arithmetic_work: integer.work_used() - start_work,

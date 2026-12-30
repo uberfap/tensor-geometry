@@ -20,8 +20,10 @@ pub use determinant::{
     LaplacianMinorDeterminantError,
 };
 pub use rational_rectangular::{
-    ModularRationalRectangularError, ModularRationalRectangularSolve,
-    ModularRationalRectangularSystem, solve_modular_rational_rectangular_system,
+    ModularRationalAffineMaterialization, ModularRationalRectangularError,
+    ModularRationalRectangularSolve, ModularRationalRectangularSystem,
+    ModularRationalRectangularVerification, materialize_modular_rational_rectangular_solution,
+    solve_modular_rational_rectangular_system, verify_modular_rational_rectangular_solution,
 };
 pub use rectangular_solve::{
     ModularAffineSolutions, ModularRankDiscovery, ModularRectangularSolution,

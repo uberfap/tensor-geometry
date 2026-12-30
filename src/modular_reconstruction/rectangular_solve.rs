@@ -533,7 +533,7 @@ pub fn verify_modular_rectangular_solution(
     verify_with_budget(system, witness, &mut execution, integer)
 }
 
-fn verify_with_budget(
+pub(super) fn verify_with_budget(
     system: ModularRectangularSystem<'_>,
     witness: &ModularRectangularSolution,
     execution: &mut ExecutionBudget,
@@ -579,7 +579,16 @@ pub fn materialize_modular_rectangular_solution(
     integer: &mut BigIntBudget,
 ) -> Result<ModularAffineSolutions> {
     let mut execution = ExecutionBudget::new(limits);
-    verify_with_budget(system, witness, &mut execution, integer)?;
+    materialize_with_budget(system, witness, &mut execution, integer)
+}
+
+pub(super) fn materialize_with_budget(
+    system: ModularRectangularSystem<'_>,
+    witness: &ModularRectangularSolution,
+    execution: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<ModularAffineSolutions> {
+    verify_with_budget(system, witness, execution, integer)?;
     let n = system.columns;
     let r = witness.rank();
     let f = n - r;

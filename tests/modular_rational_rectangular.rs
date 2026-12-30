@@ -117,3 +117,106 @@ fn rank_zero_and_rank_only_use_original_equations() {
     assert_eq!(r.integer.solution.rank(), 2);
     assert!(r.integer.solution.numerators.is_empty());
 }
+
+#[test]
+fn original_rational_replay_and_full_affine_materialization() {
+    use tensor_geometry::explicit::Limits;
+    use tensor_geometry::modular_reconstruction::{
+        ModularRationalRectangularError as E, materialize_modular_rational_rectangular_solution,
+        verify_modular_rational_rectangular_solution,
+    };
+    let a = rats(&[(2, 3), (4, 3), (5, 7), (10, 7)]);
+    let b = rats(&[(2, 1), (2, 1), (15, 7), (1, 1)]);
+    let input = ModularRationalRectangularSystem {
+        rows: 2,
+        columns: 2,
+        coefficient: &a,
+        rhs_columns: 2,
+        rhs: &b,
+    };
+    let run = || {
+        solve_modular_rational_rectangular_system(
+            input,
+            &[field(101), field(103)],
+            ModularRectangularSolveLimits::default(),
+            &mut budget(),
+        )
+        .unwrap()
+    };
+    let verify = |candidate: &_| {
+        verify_modular_rational_rectangular_solution(
+            input,
+            candidate,
+            Limits::default(),
+            &mut budget(),
+        )
+    };
+    let mut r = run();
+    verify(&r).unwrap();
+    let m = materialize_modular_rational_rectangular_solution(
+        input,
+        &r,
+        Limits::default(),
+        &mut budget(),
+    )
+    .unwrap()
+    .affine;
+    assert_eq!(m.kernel_columns, 1);
+    let fraction = |x: &_| BigRational::from_ratio(x, &m.denominator, &mut budget()).unwrap();
+    assert_eq!(
+        m.kernel_numerators.iter().map(fraction).collect::<Vec<_>>(),
+        rats(&[(-2, 1), (1, 1)])
+    );
+    assert_eq!(
+        m.particular_numerators[0]
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(fraction)
+            .collect::<Vec<_>>(),
+        rats(&[(3, 1), (0, 1)])
+    );
+    assert!(m.particular_numerators[1].is_none());
+    // Direct substitution in the original rational equations, independent
+    // of denominator-clearing or modular arithmetic.
+    for i in 0..2 {
+        let q = a[i * 2]
+            .checked_mul(
+                &fraction(&m.particular_numerators[0].as_ref().unwrap()[0]),
+                &mut budget(),
+            )
+            .unwrap()
+            .checked_add(
+                &a[i * 2 + 1]
+                    .checked_mul(
+                        &fraction(&m.particular_numerators[0].as_ref().unwrap()[1]),
+                        &mut budget(),
+                    )
+                    .unwrap(),
+                &mut budget(),
+            )
+            .unwrap();
+        assert_eq!(q, b[i * 2]);
+    }
+    r.row_scales[0] = rats(&[(1, 3)]).pop().unwrap();
+    assert_eq!(verify(&r).unwrap_err(), E::RowScaleMismatch { row: 0 });
+    let mut r = run();
+    r.row_scales.pop();
+    assert_eq!(
+        verify(&r).unwrap_err(),
+        E::RowScaleCountMismatch {
+            expected: 2,
+            actual: 1
+        }
+    );
+    let mut r = run();
+    r.integer.solution.numerators[0] = tensor_geometry::bigint::BigInt::zero();
+    assert!(verify(&r).is_err());
+    let mut r = run();
+    r.integer.solution.inconsistent_rows[1] = None;
+    assert!(verify(&r).is_err());
+    let mut r = run();
+    r.execution_work = usize::MAX;
+    r.integer.execution_work = usize::MAX;
+    verify(&r).unwrap();
+}
