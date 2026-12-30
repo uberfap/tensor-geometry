@@ -83,6 +83,17 @@ original rational entries. See the [development guide](docs/denominator-cleared.
 and [comparison example](examples/denominator_cleared.rs). Existing
 rational elimination and the published 0.14.0 API are unchanged.
 
+## In development: multi-prime square solving
+
+The optional modular square solver reconstructs a unique rational solution
+for a nonsingular integer coefficient matrix and multiple integer right-hand
+sides, including inverses with the identity as RHS. It handles arbitrary
+precision, skips singular prime reductions, proves strict CRT uniqueness,
+and independently checks a nonzero modular determinant and exact
+multiply-back. See [the development guide](docs/modular-square-solve.md)
+and [runnable example](examples/modular_square_solve.rs). No automatic
+dispatch or general singular affine-system claim.
+
 ## In development: finite tree-metric certificates
 
 The optional tree-metric recognizer returns an exact half-tick weighted

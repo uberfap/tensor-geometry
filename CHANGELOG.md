@@ -4,6 +4,12 @@
 
 ### Added
 
+- Opt-in multi-prime exact square integer block solving, including inverse
+  via identity RHS. Reconstruct determinant-scaled Cramer numerators under
+  a proven strict magnitude bound, skip singular reductions, and independently
+  check a nonsingular field and integer multiply-back (#283). No change to
+  existing rational or fraction-free dispatch.
+
 - Opt-in primitive row/column content extraction and checked factor replay
   for fraction-free rank and determinants (#275). Exact determinant
   reconstruction and cumulative budgets include all phases. No default

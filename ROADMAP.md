@@ -136,6 +136,14 @@ independently replays every path distance and the tree topology. See
 the [development guide](docs/tree-metric.md). This does not certify
 Euclidean, planar, or modular realizability.
 
+## Next development: multi-prime square integer block solving
+
+Issue [#283](https://github.com/uberfap/tensor-geometry/issues/283) adds
+opt-in exact integer nonsingular square solving with multiple RHS,
+strict bounded reconstruction and a checked common-denominator witness.
+See [the development guide](docs/modular-square-solve.md). General
+singular/rectangular reconstruction and sparse elimination remain separate.
+
 ## Later directions
 
 - **Arithmetic and tensor networks:** fraction-free and sparse arbitrary-precision elimination; multi-prime solve, inverse, and nullspace reconstruction with exact replay; interchangeable certificates, projective and compound heights, and larger bounded tensor trains.

@@ -6,9 +6,14 @@ use crate::bigint::{BigInt, BigIntBudget, BigIntError};
 use crate::explicit::{PrimeField, PrimeFieldError};
 
 mod determinant;
+mod square_solve;
 pub use determinant::{
     DeterminantReconstruction, DeterminantReconstructionError, DeterminantReconstructionLimits,
     LaplacianMinorDeterminantError,
+};
+pub use square_solve::{
+    ModularSquareSolution, ModularSquareSolve, ModularSquareSolveError, ModularSquareSolveLimits,
+    solve_modular_square_integer_system, verify_modular_square_solution,
 };
 
 /// An exact modular reconstruction could not complete.

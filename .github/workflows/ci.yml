@@ -177,6 +177,11 @@ jobs:
         run: cargo +1.85.0 run --locked --release --example graph_spanning_trees > graph-trees.tsv
       - name: Independently verify graph determinants, congruences, ranks and Smith factors
         run: python tools/graph_spanning_trees_oracle.py graph-trees.tsv
+      - name: Validate exact modular square systems on Rust 1.85
+        run: |
+          cargo +1.85.0 test --locked --release --test modular_square_solve
+          cargo +1.85.0 run --locked --release --example modular_square_solve
+      - run: python tools/modular_square_solve_oracle.py --check
       - run: python tools/modular_reconstruction_oracle.py --check
       - name: Validate exact rank certificates on Rust 1.85
         run: cargo +1.85.0 test --locked --release --test rank_certificate
