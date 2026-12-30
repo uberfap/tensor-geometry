@@ -274,9 +274,9 @@ fn support_components(
         while let Some((row, _)) = stack.pop() {
             members.push(row);
             execution.work(order)?;
-            for pred in 0..order {
-                if !seen[pred] && nonzero(pred, matching[row]) {
-                    seen[pred] = true;
+            for (pred, visited) in seen.iter_mut().enumerate() {
+                if !*visited && nonzero(pred, matching[row]) {
+                    *visited = true;
                     stack.push((pred, 0));
                 }
             }
