@@ -213,6 +213,10 @@ fn prepare_sparse(
     })
 }
 
+// Same oriented-envelope proof as the dense path. Only groups that
+// contain a stored entry can contribute: sort the stored offsets by their
+// owned-coordinate key and reduce each group to its absolute maximum.
+// This never allocates one item per ambient group.
 fn sparse_bound(
     prepared: &Prepared,
     inputs: &[LabeledSparseIntegerTensor<'_>],
@@ -222,13 +226,108 @@ fn sparse_bound(
     if prepared.zero_factor {
         return Ok(BigInt::zero());
     }
-    let mut bound = BigInt::from_u64(1, integer)?;
-    for input in inputs {
-        budget.work(input.entries.len())?;
-        let mut sum = BigInt::zero();
-        for (_, value) in input.entries {
-            sum = sum.checked_add(&value.checked_clone(integer)?.into_abs(), integer)?;
+    let count = inputs.iter().try_fold(0usize, |s, input| {
+        s.checked_add(input.labels.len())
+            .ok_or(TensorError::ShapeOverflow)
+    })?;
+    budget.work(count)?;
+    let mut occurrences = budget.reserve(count)?;
+    for (i, input) in inputs.iter().enumerate() {
+        occurrences.extend(input.labels.iter().map(|&label| (label, i)));
+    }
+    budget.sort_work(count)?;
+    occurrences.sort_unstable();
+    let first = match sparse_oriented_bound(inputs, &occurrences, false, budget, integer) {
+        Ok(v) => Some(v),
+        Err(ModularIntegerNetworkError::Arithmetic(BigIntError::LimbLimit)) => None,
+        Err(e) => return Err(e),
+    };
+    let second = sparse_oriented_bound(inputs, &occurrences, true, budget, integer);
+    match (first, second) {
+        (Some(a), Ok(b)) => {
+            if a.checked_cmp(&b, integer)? == Ordering::Greater {
+                Ok(b)
+            } else {
+                Ok(a)
+            }
         }
+        (Some(a), Err(ModularIntegerNetworkError::Arithmetic(BigIntError::LimbLimit))) => Ok(a),
+        (None, Ok(b)) => Ok(b),
+        (_, Err(e)) => Err(e),
+    }
+}
+fn sparse_oriented_bound(
+    inputs: &[LabeledSparseIntegerTensor<'_>],
+    occurrences: &[(usize, usize)],
+    reverse: bool,
+    budget: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<BigInt> {
+    let mut bound = BigInt::from_u64(1, integer)?;
+    let lookup = ((usize::BITS - occurrences.len().leading_zeros()) as usize).saturating_add(1);
+    for (i, input) in inputs.iter().enumerate() {
+        budget.loop_work(input.labels.len(), lookup.saturating_mul(2))?;
+        let mut owned = budget.reserve(input.labels.len())?;
+        let mut group_count = 1usize;
+        for (&label, &extent) in input.labels.iter().zip(input.extents) {
+            let begin = occurrences.partition_point(|&(l, _)| l < label);
+            let end = occurrences.partition_point(|&(l, _)| l <= label);
+            let assigned =
+                end - begin == 2 && occurrences[if reverse { end - 1 } else { begin }].1 == i;
+            owned.push(assigned);
+            if assigned {
+                group_count = group_count
+                    .checked_mul(extent)
+                    .ok_or(TensorError::ShapeOverflow)?;
+            }
+        }
+        let sum = if group_count == 1 {
+            // One group; select its absolute maximum without sorting.
+            budget.work(input.entries.len())?;
+            let mut max = &input.entries[0].1;
+            for (_, v) in &input.entries[1..] {
+                if v.checked_cmp_abs(max, integer)? == Ordering::Greater {
+                    max = v;
+                }
+            }
+            max.checked_clone(integer)?.into_abs()
+        } else {
+            // Only stored entries are recorded, even if the group count is
+            // much larger than the sparse limits.
+            budget.loop_work(input.entries.len(), input.extents.len().saturating_add(1))?;
+            let mut groups = budget.reserve(input.entries.len())?;
+            for (offset, value) in input.entries {
+                let mut remaining = *offset;
+                let mut stride = 1usize;
+                let mut group = 0usize;
+                for (&extent, &is_owned) in input.extents.iter().zip(&owned).rev() {
+                    let digit = remaining % extent;
+                    remaining /= extent;
+                    if is_owned {
+                        group += digit * stride;
+                        stride *= extent;
+                    }
+                }
+                groups.push((group, value));
+            }
+            budget.sort_work(groups.len())?;
+            groups.sort_unstable_by_key(|&(g, _)| g);
+            budget.work(groups.len())?;
+            let mut sum = BigInt::zero();
+            let (mut current, mut max) = groups[0];
+            for &(group, value) in &groups[1..] {
+                if current == group {
+                    if value.checked_cmp_abs(max, integer)? == Ordering::Greater {
+                        max = value;
+                    }
+                } else {
+                    sum = sum.checked_add(&max.checked_clone(integer)?.into_abs(), integer)?;
+                    current = group;
+                    max = value;
+                }
+            }
+            sum.checked_add(&max.checked_clone(integer)?.into_abs(), integer)?
+        };
         bound = bound.checked_mul(&sum, integer)?;
     }
     Ok(bound)
@@ -338,8 +437,8 @@ fn aligned_residues(
 }
 
 /// Reconstruct a sparse integer tensor network without densifying any input,
-/// intermediate, or output. The trusted factor L1 product bounds every
-/// coordinate. Preflight finds a strict sufficient product of distinct
+/// intermediate, or output. The same oriented envelope bound as dense
+/// execution is computed from stored groups only and bounds every coordinate. Preflight finds a strict sufficient product of distinct
 /// supplied primes. A nonzero bounded integer must be nonzero in at least
 /// one of those reductions, so the exact output support equals the union
 /// of the complete prime output supports. CRT is applied only to that

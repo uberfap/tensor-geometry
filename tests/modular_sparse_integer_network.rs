@@ -245,3 +245,140 @@ fn independent_verification_rejects_missing_extra_and_moved_support() {
     r.execution_work = usize::MAX;
     verify(&r).unwrap();
 }
+
+#[test]
+fn sparse_envelope_matches_dense_and_does_not_allocate_ambient_groups() {
+    use tensor_geometry::network_execute::{
+        DenseNetworkOrder, LabeledIntegerTensor, ModularIntegerNetworkLimits,
+        execute_modular_integer_dense_network, verify_modular_integer_sparse_network,
+    };
+    let aa = [1, 0, 3, -4, 0, 0];
+    let bb = [7, 0, -1, 5, 0, 2];
+    let da: Vec<_> = aa
+        .into_iter()
+        .map(|v| BigInt::from_i128(v, &mut budget()).unwrap())
+        .collect();
+    let db: Vec<_> = bb
+        .into_iter()
+        .map(|v| BigInt::from_i128(v, &mut budget()).unwrap())
+        .collect();
+    let sa = entries(&[(0, 1), (2, 3), (3, -4)]);
+    let sb = entries(&[(0, 7), (2, -1), (3, 5), (5, 2)]);
+    let labels = [
+        NetworkIndex {
+            label: 0,
+            cardinality: 2,
+        },
+        NetworkIndex {
+            label: 1,
+            cardinality: 3,
+        },
+        NetworkIndex {
+            label: 2,
+            cardinality: 2,
+        },
+    ];
+    let dense = [
+        LabeledIntegerTensor {
+            labels: &[0, 1],
+            extents: &[2, 3],
+            entries: &da,
+        },
+        LabeledIntegerTensor {
+            labels: &[1, 2],
+            extents: &[3, 2],
+            entries: &db,
+        },
+    ];
+    let sparse = [
+        LabeledSparseIntegerTensor {
+            labels: &[0, 1],
+            extents: &[2, 3],
+            entries: &sa,
+        },
+        LabeledSparseIntegerTensor {
+            labels: &[1, 2],
+            extents: &[3, 2],
+            entries: &sb,
+        },
+    ];
+    let p = fields(&[3, 5, 7, 11, 101]);
+    let d = execute_modular_integer_dense_network(
+        &labels,
+        &dense,
+        DenseNetworkOrder::Greedy,
+        &p,
+        ModularIntegerNetworkLimits::default(),
+        &mut budget(),
+    )
+    .unwrap();
+    let s = execute_modular_integer_sparse_network(
+        &labels,
+        &sparse,
+        SparseNetworkOrder::Greedy,
+        &p,
+        ModularSparseIntegerNetworkLimits::default(),
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(s.magnitude_bound, d.magnitude_bound);
+    assert_eq!(s.modulus_product, d.modulus_product);
+    assert_eq!(
+        s.entries,
+        d.entries
+            .into_iter()
+            .enumerate()
+            .filter(|(_, v)| !v.is_zero())
+            .collect::<Vec<_>>()
+    );
+
+    // Huge ambient owned labels; only two stored grouping keys should ever
+    // be allocated under a very small explicit entry limit.
+    let a = entries(&[(17 * 10000 + 7, 2), (9999 * 10000 + 9999, -3)]);
+    let b = entries(&[(7, 5), (9999, 7)]);
+    let input = [
+        LabeledSparseIntegerTensor {
+            labels: &[0, 1],
+            extents: &[10000, 10000],
+            entries: &a,
+        },
+        LabeledSparseIntegerTensor {
+            labels: &[1],
+            extents: &[10000],
+            entries: &b,
+        },
+    ];
+    let labels = [
+        NetworkIndex {
+            label: 0,
+            cardinality: 10000,
+        },
+        NetworkIndex {
+            label: 1,
+            cardinality: 10000,
+        },
+    ];
+    let l = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_entries: 8,
+                max_bytes: 64000,
+                ..Limits::default()
+            },
+            ..SparseNetworkLimits::default()
+        },
+        ..ModularSparseIntegerNetworkLimits::default()
+    };
+    let r = execute_modular_integer_sparse_network(
+        &labels,
+        &input,
+        SparseNetworkOrder::Greedy,
+        &fields(&[101]),
+        l,
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(r.entries, entries(&[(17, 10), (9999, -21)]));
+    assert_eq!(r.magnitude_bound.try_to_u64(), Some(35));
+    verify_modular_integer_sparse_network(&labels, &input, &r, l, &mut budget()).unwrap();
+}
