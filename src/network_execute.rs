@@ -17,9 +17,11 @@ pub use big_rational::{
 };
 
 pub use modular_integer::{
-    LabeledIntegerTensor, ModularIntegerNetworkError, ModularIntegerNetworkExecution,
-    ModularIntegerNetworkLimits, ModularIntegerNetworkVerification,
-    execute_modular_integer_dense_network, verify_modular_integer_dense_network,
+    LabeledIntegerTensor, LabeledSparseIntegerTensor, ModularIntegerNetworkError,
+    ModularIntegerNetworkExecution, ModularIntegerNetworkLimits, ModularIntegerNetworkVerification,
+    ModularSparseIntegerNetworkExecution, ModularSparseIntegerNetworkLimits,
+    execute_modular_integer_dense_network, execute_modular_integer_sparse_network,
+    verify_modular_integer_dense_network,
 };
 pub use prime::{
     LabeledPrimeTensor, PrimeNetworkError, PrimeNetworkExecution, execute_prime_dense_network,

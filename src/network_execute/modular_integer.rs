@@ -1,5 +1,11 @@
 //! Exact wide integer network outputs from internally evaluated prime fields.
 
+mod sparse;
+pub use sparse::{
+    LabeledSparseIntegerTensor, ModularSparseIntegerNetworkExecution,
+    ModularSparseIntegerNetworkLimits, execute_modular_integer_sparse_network,
+};
+
 use std::{borrow::Cow, cmp::Ordering, error, fmt};
 
 use super::{

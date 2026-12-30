@@ -1,0 +1,152 @@
+use tensor_geometry::{
+    bigint::{BigInt, BigIntBudget, BigIntLimits},
+    explicit::{Limits, PrimeField},
+    network_execute::{
+        LabeledSparseIntegerTensor, ModularSparseIntegerNetworkLimits, SparseNetworkLimits,
+        SparseNetworkOrder, execute_modular_integer_sparse_network,
+    },
+    network_plan::NetworkIndex,
+};
+fn budget() -> BigIntBudget {
+    BigIntBudget::new(BigIntLimits::default())
+}
+fn entries(xs: &[(usize, i128)]) -> Vec<(usize, BigInt)> {
+    xs.iter()
+        .map(|&(i, x)| (i, BigInt::from_i128(x, &mut budget()).unwrap()))
+        .collect()
+}
+fn fields(xs: &[u64]) -> Vec<PrimeField> {
+    xs.iter().map(|&p| PrimeField::new(p).unwrap()).collect()
+}
+#[test]
+fn exact_support_is_union_of_different_prime_supports() {
+    // At 5,7,11 exactly one different input survives. The strict modulus
+    // 385 exceeds twice 167, so all three are recovered in original order.
+    let a = entries(&[(1, 77), (123, -55), (99999, 35)]);
+    let inputs = [LabeledSparseIntegerTensor {
+        labels: &[7],
+        extents: &[100000],
+        entries: &a,
+    }];
+    let indices = [NetworkIndex {
+        label: 7,
+        cardinality: 100000,
+    }];
+    let l = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_entries: 3,
+                ..Limits::default()
+            },
+            ..SparseNetworkLimits::default()
+        },
+        ..ModularSparseIntegerNetworkLimits::default()
+    };
+    let r = execute_modular_integer_sparse_network(
+        &indices,
+        &inputs,
+        SparseNetworkOrder::Greedy,
+        &fields(&[5, 7, 11]),
+        l,
+        &mut budget(),
+    )
+    .unwrap();
+    assert_eq!(r.entries, a);
+    assert_eq!(r.modulus_product.try_to_u64(), Some(385));
+    assert_eq!(r.accepted_fields.len(), 3);
+}
+#[test]
+fn huge_ambient_disconnected_product_never_densifies() {
+    let m = (1i128 << 100) - 1;
+    let a = entries(&[(3, m), (9999, -m)]);
+    let b = entries(&[(7, m), (9987, -m)]);
+    let input = [
+        LabeledSparseIntegerTensor {
+            labels: &[9],
+            extents: &[10000],
+            entries: &a,
+        },
+        LabeledSparseIntegerTensor {
+            labels: &[5],
+            extents: &[10000],
+            entries: &b,
+        },
+    ];
+    let indices = [
+        NetworkIndex {
+            label: 5,
+            cardinality: 10000,
+        },
+        NetworkIndex {
+            label: 9,
+            cardinality: 10000,
+        },
+    ];
+    let l = ModularSparseIntegerNetworkLimits {
+        network: SparseNetworkLimits {
+            execution: Limits {
+                max_entries: 16,
+                max_bytes: 64000,
+                ..Limits::default()
+            },
+            ..SparseNetworkLimits::default()
+        },
+        ..ModularSparseIntegerNetworkLimits::default()
+    };
+    let r = execute_modular_integer_sparse_network(
+        &indices,
+        &input,
+        SparseNetworkOrder::Greedy,
+        &fields(&[
+            18446744073709551557,
+            18446744073709551533,
+            18446744073709551521,
+            18446744073709551437,
+        ]),
+        l,
+        &mut budget(),
+    )
+    .unwrap();
+    let mut expected = Vec::new();
+    for (j, bv) in &b {
+        for (i, av) in &a {
+            expected.push((j * 10000 + i, av.checked_mul(bv, &mut budget()).unwrap()));
+        }
+    }
+    assert_eq!(r.entries, expected);
+    assert!(r.entries.iter().all(|(_, v)| v.try_to_i128().is_none()));
+    assert_eq!(r.plan.output_entries, 100000000);
+    assert_eq!(r.plan.output_labels, [5, 9]);
+}
+#[test]
+fn zero_support_can_be_proved_by_cancellation_in_all_fields() {
+    let a = entries(&[(0, 1), (1, 1)]);
+    let b = entries(&[(0, 1), (1, -1)]);
+    let input = [
+        LabeledSparseIntegerTensor {
+            labels: &[0],
+            extents: &[2],
+            entries: &a,
+        },
+        LabeledSparseIntegerTensor {
+            labels: &[0],
+            extents: &[2],
+            entries: &b,
+        },
+    ];
+    let r = execute_modular_integer_sparse_network(
+        &[NetworkIndex {
+            label: 0,
+            cardinality: 2,
+        }],
+        &input,
+        SparseNetworkOrder::Greedy,
+        &fields(&[11]),
+        ModularSparseIntegerNetworkLimits::default(),
+        &mut budget(),
+    )
+    .unwrap();
+    assert!(r.entries.is_empty());
+    assert_eq!(r.modulus_product.try_to_u64(), Some(11));
+    assert_eq!(r.accepted_fields.len(), 1);
+}

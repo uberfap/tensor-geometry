@@ -1,0 +1,404 @@
+//! Sparse exact integer reconstruction using the union of prime supports.
+use super::{
+    ModularIntegerNetworkError, Prepared, Result, compile_schedule, execute_compiled,
+    sufficient_prefix, validate_fields,
+};
+use crate::{
+    bigint::{BigInt, BigIntBudget, BigIntError},
+    explicit::{
+        Error as TensorError, ExecutionBudget, PrimeField, Resource,
+        prime_tensor::PrimeSparseTensor,
+    },
+    modular_reconstruction::{BatchMagnitudeBounds, ModularBatchReconstruction},
+    network_execute::{
+        PrimeNetworkError, SparseNetworkLimits, SparseNetworkOrder, bind_extents, checked_plan,
+    },
+    network_plan::{NetworkIndex, NetworkPlan, NetworkPlanError},
+};
+
+/// A borrowed sparse signed integer operand. Store strictly increasing flat
+/// row-major offsets only, with nonzero exact values. Implicit zeros do not
+/// allocate an ambient dense buffer. All ambient offsets must fit usize.
+#[derive(Clone, Copy, Debug)]
+pub struct LabeledSparseIntegerTensor<'a> {
+    pub labels: &'a [usize],
+    pub extents: &'a [usize],
+    pub entries: &'a [(usize, BigInt)],
+}
+
+/// Cumulative sparse execution/work/byte caps across all accepted fields.
+/// The ordinary planner's abstract costs describe dense shapes; numeric
+/// execution and CRT support union never densify those shapes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ModularSparseIntegerNetworkLimits {
+    pub max_primes: usize,
+    pub network: SparseNetworkLimits,
+}
+impl Default for ModularSparseIntegerNetworkLimits {
+    fn default() -> Self {
+        Self {
+            max_primes: 32,
+            network: SparseNetworkLimits::default(),
+        }
+    }
+}
+
+/// A complete canonical sparse exact integer output. Omitted coordinates
+/// are proved zero, not merely absent from one prime reduction.
+#[derive(Debug, Eq, PartialEq)]
+pub struct ModularSparseIntegerNetworkExecution {
+    pub plan: NetworkPlan,
+    pub output_extents: Vec<usize>,
+    pub entries: Vec<(usize, BigInt)>,
+    pub magnitude_bound: BigInt,
+    pub modulus_product: BigInt,
+    pub accepted_fields: Vec<PrimeField>,
+    /// Actual matched stored-coefficient products across all prime joins,
+    /// including those subsequently canceled in the field.
+    pub multiplied_pairs: u128,
+    pub execution_work: usize,
+    pub requested_bytes: usize,
+    pub arithmetic_work: u64,
+    pub arithmetic_requested_bytes: usize,
+}
+
+fn sparse_admission(
+    entries: &[(usize, BigInt)],
+    volume: usize,
+    budget: &mut ExecutionBudget,
+    integer: &BigIntBudget,
+) -> Result<()> {
+    budget.entries(entries.len())?;
+    budget.loop_work(entries.len(), 3)?;
+    let mut previous = None;
+    for (offset, value) in entries {
+        let offset = *offset;
+        if offset >= volume {
+            return Err(TensorError::LinearOffsetOutOfRange { offset, volume }.into());
+        }
+        if value.is_zero() {
+            return Err(TensorError::ExplicitZero(offset).into());
+        }
+        if value.limb_len() > integer.limits().max_limbs {
+            return Err(BigIntError::LimbLimit.into());
+        }
+        if let Some(old) = previous {
+            if old == offset {
+                return Err(TensorError::DuplicateCoordinate(offset).into());
+            }
+            if old > offset {
+                return Err(TensorError::UnsortedCoordinate {
+                    previous: old,
+                    current: offset,
+                }
+                .into());
+            }
+        }
+        previous = Some(offset);
+    }
+    Ok(())
+}
+
+fn prepare_sparse(
+    indices: &[NetworkIndex],
+    inputs: &[LabeledSparseIntegerTensor<'_>],
+    order: SparseNetworkOrder<'_>,
+    limits: ModularSparseIntegerNetworkLimits,
+    budget: &mut ExecutionBudget,
+    integer: &BigIntBudget,
+) -> Result<Prepared> {
+    let count = inputs.len();
+    if count == 0 {
+        return Err(NetworkPlanError::EmptyNetwork.into());
+    }
+    if count > limits.network.planning.max_tensors {
+        return Err(NetworkPlanError::TooManyTensors {
+            count,
+            limit: limits.network.planning.max_tensors,
+        }
+        .into());
+    }
+    budget.work(count)?;
+    let mut labels = budget.reserve(count)?;
+    let mut zero_factor = false;
+    for (tensor, input) in inputs.iter().enumerate() {
+        let rank = input.extents.len();
+        if input.labels.len() != rank {
+            return Err(PrimeNetworkError::AxisCountMismatch {
+                tensor,
+                labels: input.labels.len(),
+                axes: rank,
+            }
+            .into());
+        }
+        budget.order(rank)?;
+        budget.work(rank)?;
+        let mut volume = 1usize;
+        for (axis, &extent) in input.extents.iter().enumerate() {
+            if extent == 0 {
+                return Err(TensorError::ZeroExtent(axis).into());
+            }
+            volume = volume
+                .checked_mul(extent)
+                .ok_or(TensorError::ShapeOverflow)?;
+        }
+        sparse_admission(input.entries, volume, budget, integer)?;
+        zero_factor |= input.entries.is_empty();
+        labels.push(input.labels);
+    }
+    let plan = checked_plan(
+        indices,
+        &labels,
+        order,
+        limits.network.planning,
+        budget,
+        ModularIntegerNetworkError::PlanMismatch,
+    )?;
+    bind_extents(
+        indices,
+        inputs.iter().map(|x| (x.labels, x.extents)),
+        budget,
+        ModularIntegerNetworkError::PlanMismatch,
+        |tensor, axis, label, expected, actual| {
+            PrimeNetworkError::AxisExtentMismatch {
+                tensor,
+                axis,
+                label,
+                expected,
+                actual,
+            }
+            .into()
+        },
+    )?;
+    let compiled = compile_schedule(&labels, &plan, budget)?;
+    budget.work(plan.steps.len())?;
+    for (step, report) in plan.steps.iter().enumerate() {
+        if usize::try_from(report.output_entries).is_err() {
+            return Err(PrimeNetworkError::ShapeOverflow {
+                step,
+                ambient_entries: report.output_entries,
+            }
+            .into());
+        }
+    }
+    let volume = usize::try_from(plan.output_entries).map_err(|_| TensorError::ShapeOverflow)?;
+    budget.order(plan.output_labels.len())?;
+    budget.loop_work(plan.output_labels.len(), indices.len())?;
+    let mut extents = budget.reserve(plan.output_labels.len())?;
+    for label in &plan.output_labels {
+        let extent = indices
+            .iter()
+            .find(|i| i.label == *label)
+            .ok_or(ModularIntegerNetworkError::PlanMismatch)?
+            .cardinality;
+        extents.push(usize::try_from(extent).map_err(|_| TensorError::ShapeOverflow)?);
+    }
+    Ok(Prepared {
+        plan,
+        extents,
+        volume,
+        zero_factor,
+        compiled,
+    })
+}
+
+fn sparse_bound(
+    prepared: &Prepared,
+    inputs: &[LabeledSparseIntegerTensor<'_>],
+    budget: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<BigInt> {
+    if prepared.zero_factor {
+        return Ok(BigInt::zero());
+    }
+    let mut bound = BigInt::from_u64(1, integer)?;
+    for input in inputs {
+        budget.work(input.entries.len())?;
+        let mut sum = BigInt::zero();
+        for (_, value) in input.entries {
+            sum = sum.checked_add(&value.checked_clone(integer)?.into_abs(), integer)?;
+        }
+        bound = bound.checked_mul(&sum, integer)?;
+    }
+    Ok(bound)
+}
+
+fn evaluate(
+    inputs: &[LabeledSparseIntegerTensor<'_>],
+    prepared: &Prepared,
+    field: PrimeField,
+    budget: &mut ExecutionBudget,
+    integer: &mut BigIntBudget,
+) -> Result<(PrimeSparseTensor, u128)> {
+    budget.work(prepared.compiled.slots)?;
+    let mut live = budget.reserve(prepared.compiled.slots)?;
+    for (tensor, input) in inputs.iter().enumerate() {
+        budget.work(input.entries.len())?;
+        let mut reduced = budget.reserve(input.entries.len())?;
+        for (offset, value) in input.entries {
+            let residue = value.mod_u64(field.modulus(), integer)?;
+            if residue != 0 {
+                reduced.push((*offset, residue));
+            }
+        }
+        let tensor = PrimeSparseTensor::from_reduced_owned(field, input.extents, reduced, budget)
+            .map_err(|error| ModularIntegerNetworkError::InputTensor { tensor, error })?;
+        live.push(Some(tensor));
+    }
+    execute_compiled(live, &prepared.plan, &prepared.compiled, budget, 0)
+}
+
+// Both streams have sorted distinct offsets. Visit each element of their
+// union exactly once, without an ambient bitmap or unbounded map.
+fn visit_union(left: &[usize], right: &[(usize, u64)], mut emit: impl FnMut(usize)) {
+    let mut i = 0;
+    let mut j = 0;
+    while i < left.len() || j < right.len() {
+        match (left.get(i), right.get(j)) {
+            (Some(&a), Some(&(b, _))) if a == b => {
+                emit(a);
+                i += 1;
+                j += 1;
+            }
+            (Some(&a), Some(&(b, _))) if a < b => {
+                emit(a);
+                i += 1;
+            }
+            (_, Some(&(b, _))) => {
+                emit(b);
+                j += 1;
+            }
+            (Some(&a), None) => {
+                emit(a);
+                i += 1;
+            }
+            (None, None) => break,
+        }
+    }
+}
+fn merge_support(
+    left: &[usize],
+    right: &[(usize, u64)],
+    budget: &mut ExecutionBudget,
+) -> Result<Vec<usize>> {
+    let work = left
+        .len()
+        .checked_add(right.len())
+        .ok_or(TensorError::LimitExceeded(Resource::Work))?;
+    budget.loop_work(work, 2)?;
+    let mut count = 0usize;
+    visit_union(left, right, |_| count += 1);
+    budget.entries(count)?;
+    let mut out = budget.reserve(count)?;
+    visit_union(left, right, |v| out.push(v));
+    Ok(out)
+}
+
+fn aligned_residues(
+    support: &[usize],
+    observed: &[(usize, u64)],
+    budget: &mut ExecutionBudget,
+) -> Result<Vec<u64>> {
+    budget.work(
+        support
+            .len()
+            .checked_add(observed.len())
+            .ok_or(TensorError::LimitExceeded(Resource::Work))?,
+    )?;
+    let mut residues = budget.reserve(support.len())?;
+    let mut j = 0;
+    for &offset in support {
+        if let Some(&(at, value)) = observed.get(j) {
+            if at == offset {
+                residues.push(value);
+                j += 1;
+                continue;
+            }
+            if at < offset {
+                return Err(ModularIntegerNetworkError::PlanMismatch);
+            }
+        }
+        residues.push(0);
+    }
+    if j != observed.len() {
+        return Err(ModularIntegerNetworkError::PlanMismatch);
+    }
+    Ok(residues)
+}
+
+/// Reconstruct a sparse integer tensor network without densifying any input,
+/// intermediate, or output. The trusted factor L1 product bounds every
+/// coordinate. Preflight finds a strict sufficient product of distinct
+/// supplied primes. A nonzero bounded integer must be nonzero in at least
+/// one of those reductions, so the exact output support equals the union
+/// of the complete prime output supports. CRT is applied only to that
+/// union, aligning absent residues with zero. All cumulative allocations
+/// and logical work use the caller's bounded integer / execution budgets.
+pub fn execute_modular_integer_sparse_network(
+    indices: &[NetworkIndex],
+    inputs: &[LabeledSparseIntegerTensor<'_>],
+    order: SparseNetworkOrder<'_>,
+    fields: &[PrimeField],
+    limits: ModularSparseIntegerNetworkLimits,
+    integer: &mut BigIntBudget,
+) -> Result<ModularSparseIntegerNetworkExecution> {
+    let start_work = integer.work_used();
+    let start_bytes = integer.bytes_used();
+    let mut budget = ExecutionBudget::new(limits.network.execution);
+    let prepared = prepare_sparse(indices, inputs, order, limits, &mut budget, integer)?;
+    validate_fields(fields, limits.max_primes, &mut budget)?;
+    let bound = sparse_bound(&prepared, inputs, &mut budget, integer)?;
+    let threshold = bound.checked_mul_u64(2, integer)?;
+    let (passes, modulus_product) = sufficient_prefix(fields, &threshold, &mut budget, integer)?;
+    let mut support = Vec::new();
+    let mut observed = budget.reserve(passes)?;
+    let mut multiplied_pairs = 0u128;
+    for &field in &fields[..passes] {
+        let (output, products) = evaluate(inputs, &prepared, field, &mut budget, integer)?;
+        multiplied_pairs = multiplied_pairs
+            .checked_add(products)
+            .ok_or(TensorError::LimitExceeded(Resource::Work))?;
+        if output.shape().extents() != prepared.extents {
+            return Err(ModularIntegerNetworkError::PlanMismatch);
+        }
+        support = merge_support(&support, output.entries(), &mut budget)?;
+        observed.push(output);
+    }
+    // Empty support means every output integer is zero: either a proved
+    // zero factor needed no fields, or every coordinate residue vanished
+    // in the sufficient prime prefix.
+    let mut entries = budget.reserve(support.len())?;
+    if !support.is_empty() {
+        let mut batch = ModularBatchReconstruction::new(support.len(), passes, integer)?;
+        for output in observed {
+            let residues = aligned_residues(&support, output.entries(), &mut budget)?;
+            batch.add_prime(output.field(), &residues, integer)?;
+        }
+        if *batch.modulus_product() != modulus_product {
+            return Err(ModularIntegerNetworkError::PlanMismatch);
+        }
+        let values = batch.reconstruct_signed(BatchMagnitudeBounds::Uniform(&bound), integer)?;
+        budget.work(support.len())?;
+        for (offset, value) in support.into_iter().zip(values) {
+            if value.is_zero() {
+                return Err(ModularIntegerNetworkError::PlanMismatch);
+            }
+            entries.push((offset, value));
+        }
+    }
+    let accepted_fields = budget.copy(&fields[..passes])?;
+    let (requested_bytes, execution_work) = budget.usage();
+    Ok(ModularSparseIntegerNetworkExecution {
+        plan: prepared.plan,
+        output_extents: prepared.extents,
+        entries,
+        magnitude_bound: bound,
+        modulus_product,
+        accepted_fields,
+        multiplied_pairs,
+        execution_work,
+        requested_bytes,
+        arithmetic_work: integer.work_used() - start_work,
+        arithmetic_requested_bytes: integer.bytes_used() - start_bytes,
+    })
+}

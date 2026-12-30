@@ -306,6 +306,51 @@ impl PrimeSparseTensor {
         })
     }
 
+    /// Adopt a sorted canonical residue buffer already reserved and charged
+    /// in the caller's cumulative execution budget.
+    pub(crate) fn from_reduced_owned(
+        field: PrimeField,
+        extents: &[usize],
+        entries: Vec<(usize, u64)>,
+        budget: &mut Budget,
+    ) -> Result<Self, PrimeTensorError> {
+        let shape = Shape::checked(extents, budget)?;
+        budget.entries(entries.len())?;
+        budget.loop_work(entries.len(), 3)?;
+        let mut previous = None;
+        for &(offset, value) in &entries {
+            if offset >= shape.volume() {
+                return Err(Error::LinearOffsetOutOfRange {
+                    offset,
+                    volume: shape.volume(),
+                }
+                .into());
+            }
+            if value == 0 {
+                return Err(Error::ExplicitZero(offset).into());
+            }
+            canonical(field, offset, value)?;
+            if let Some(old) = previous {
+                if old == offset {
+                    return Err(Error::DuplicateCoordinate(offset).into());
+                }
+                if old > offset {
+                    return Err(Error::UnsortedCoordinate {
+                        previous: old,
+                        current: offset,
+                    }
+                    .into());
+                }
+            }
+            previous = Some(offset);
+        }
+        Ok(Self {
+            shape,
+            field,
+            entries,
+        })
+    }
+
     /// Reduce signed sparse entries and drop those that become zero.
     pub fn from_signed(
         field: PrimeField,
