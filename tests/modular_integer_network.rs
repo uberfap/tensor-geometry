@@ -391,3 +391,308 @@ fn oriented_envelope_bound_avoids_excess_primes_for_dense_outputs() {
     assert_eq!(r.magnitude_bound.try_to_u64(), Some(15));
     assert_eq!(r.entries, ints(&[2, -6, -5, 15, -4, 12]));
 }
+
+#[test]
+fn exact_cumulative_limits_cover_all_fields_and_verification() {
+    use tensor_geometry::explicit::Resource;
+    use tensor_geometry::network_execute::verify_modular_integer_dense_network;
+    let m = (1_i128 << 63) - 1;
+    let a = ints(&[m, -2, m, m]);
+    let b = ints(&[m, m, 0, -m]);
+    let c = ints(&[m, 0, -m, m]);
+    let input = [
+        LabeledIntegerTensor {
+            labels: &[0, 1],
+            extents: &[2, 2],
+            entries: &a,
+        },
+        LabeledIntegerTensor {
+            labels: &[1, 2],
+            extents: &[2, 2],
+            entries: &b,
+        },
+        LabeledIntegerTensor {
+            labels: &[2, 3],
+            extents: &[2, 2],
+            entries: &c,
+        },
+    ];
+    let indices = [index(0, 2), index(1, 2), index(2, 2), index(3, 2)];
+    let fields = fields();
+    let l = ModularIntegerNetworkLimits::default();
+    let il = BigIntLimits::default();
+    let run = |l, il| {
+        execute_modular_integer_dense_network(
+            &indices,
+            &input,
+            DenseNetworkOrder::Greedy,
+            &fields,
+            l,
+            &mut BigIntBudget::new(il),
+        )
+    };
+    let r = run(l, il).unwrap();
+    assert!(r.accepted_fields.len() > 1);
+    let exact = ModularIntegerNetworkLimits {
+        network: DenseNetworkLimits {
+            execution: Limits {
+                max_work: r.execution_work,
+                max_bytes: r.requested_bytes,
+                ..l.network.execution
+            },
+            max_scalar_operations: r.scalar_operations,
+            ..l.network
+        },
+        ..l
+    };
+    let exact_i = BigIntLimits {
+        max_work: r.arithmetic_work,
+        max_bytes: r.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(run(exact, exact_i).unwrap(), r);
+    let low = ModularIntegerNetworkLimits {
+        network: DenseNetworkLimits {
+            execution: Limits {
+                max_work: r.execution_work - 1,
+                ..exact.network.execution
+            },
+            ..exact.network
+        },
+        ..exact
+    };
+    assert!(matches!(
+        run(low, exact_i),
+        Err(E::Storage(Error::LimitExceeded(Resource::Work))) | Err(E::Prime(_))
+    ));
+    let low = ModularIntegerNetworkLimits {
+        network: DenseNetworkLimits {
+            execution: Limits {
+                max_bytes: r.requested_bytes - 1,
+                ..exact.network.execution
+            },
+            ..exact.network
+        },
+        ..exact
+    };
+    assert!(run(low, exact_i).is_err());
+    let low = ModularIntegerNetworkLimits {
+        network: DenseNetworkLimits {
+            max_scalar_operations: r.scalar_operations - 1,
+            ..exact.network
+        },
+        ..exact
+    };
+    assert!(
+        matches!(run(low,exact_i),Err(E::ScalarOperationLimit{required:Some(n),..}) if n==r.scalar_operations)
+    );
+    assert!(
+        run(
+            exact,
+            BigIntLimits {
+                max_work: r.arithmetic_work - 1,
+                ..exact_i
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        run(
+            exact,
+            BigIntLimits {
+                max_bytes: r.arithmetic_requested_bytes - 1,
+                ..exact_i
+            }
+        )
+        .is_err()
+    );
+
+    let verify = |l, il| {
+        verify_modular_integer_dense_network(&indices, &input, &r, l, &mut BigIntBudget::new(il))
+    };
+    let v = verify(l, il).unwrap();
+    let exact = ModularIntegerNetworkLimits {
+        network: DenseNetworkLimits {
+            execution: Limits {
+                max_work: v.execution_work,
+                max_bytes: v.requested_bytes,
+                ..l.network.execution
+            },
+            max_scalar_operations: v.scalar_operations,
+            ..l.network
+        },
+        ..l
+    };
+    let exact_i = BigIntLimits {
+        max_work: v.arithmetic_work,
+        max_bytes: v.arithmetic_requested_bytes,
+        ..il
+    };
+    assert_eq!(verify(exact, exact_i).unwrap(), v);
+    assert!(
+        verify(
+            ModularIntegerNetworkLimits {
+                network: DenseNetworkLimits {
+                    execution: Limits {
+                        max_work: v.execution_work - 1,
+                        ..exact.network.execution
+                    },
+                    ..exact.network
+                },
+                ..exact
+            },
+            exact_i
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            ModularIntegerNetworkLimits {
+                network: DenseNetworkLimits {
+                    execution: Limits {
+                        max_bytes: v.requested_bytes - 1,
+                        ..exact.network.execution
+                    },
+                    ..exact.network
+                },
+                ..exact
+            },
+            exact_i
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            exact,
+            BigIntLimits {
+                max_work: v.arithmetic_work - 1,
+                ..exact_i
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        verify(
+            exact,
+            BigIntLimits {
+                max_bytes: v.arithmetic_requested_bytes - 1,
+                ..exact_i
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn strict_bound_and_different_orientation_limb_fallback() {
+    let a = ints(&[7]);
+    let scalar = [LabeledIntegerTensor {
+        labels: &[],
+        extents: &[],
+        entries: &a,
+    }];
+    let l = ModularIntegerNetworkLimits::default();
+    let fields = [PrimeField::new(2).unwrap(), PrimeField::new(7).unwrap()];
+    assert_eq!(
+        execute_modular_integer_dense_network(
+            &[],
+            &scalar,
+            DenseNetworkOrder::Greedy,
+            &fields,
+            l,
+            &mut budget()
+        )
+        .unwrap_err(),
+        E::InsufficientModulus
+    );
+    // The first orientation sums eight large magnitudes, exceeding two
+    // limbs. The reversed orientation owns those coordinates on the factor
+    // with just one nonzero entry, providing a valid two-limb bound.
+    let m = (1i128 << 62) - 1;
+    let a = ints(&[m; 8]);
+    let b = ints(&[1, 0, 0, 0, 0, 0, 0, 0]);
+    let left = LabeledIntegerTensor {
+        labels: &[1],
+        extents: &[8],
+        entries: &a,
+    };
+    let right = LabeledIntegerTensor {
+        labels: &[1],
+        extents: &[8],
+        entries: &b,
+    };
+    let field = [PrimeField::new(18446744073709551557).unwrap()];
+    for input in [[left, right], [right, left]] {
+        let lim = BigIntLimits {
+            max_limbs: 2,
+            ..BigIntLimits::default()
+        };
+        let r = execute_modular_integer_dense_network(
+            &[index(1, 8)],
+            &input,
+            DenseNetworkOrder::Greedy,
+            &field,
+            l,
+            &mut BigIntBudget::new(lim),
+        )
+        .unwrap();
+        assert_eq!(r.magnitude_bound.try_to_i128(), Some(m));
+        assert_eq!(r.entries, ints(&[m]));
+        tensor_geometry::network_execute::verify_modular_integer_dense_network(
+            &[index(1, 8)],
+            &input,
+            &r,
+            l,
+            &mut budget(),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn zero_shortcut_admits_every_bigint_and_all_supplied_fields() {
+    let zero = ints(&[0]);
+    let huge = ints(&[1i128 << 100]);
+    let inputs = [
+        LabeledIntegerTensor {
+            labels: &[],
+            extents: &[],
+            entries: &zero,
+        },
+        LabeledIntegerTensor {
+            labels: &[],
+            extents: &[],
+            entries: &huge,
+        },
+    ];
+    let l = ModularIntegerNetworkLimits::default();
+    let mut tiny = BigIntBudget::new(BigIntLimits {
+        max_limbs: 1,
+        ..BigIntLimits::default()
+    });
+    assert_eq!(
+        execute_modular_integer_dense_network(
+            &[],
+            &inputs,
+            DenseNetworkOrder::Greedy,
+            &[],
+            l,
+            &mut tiny
+        )
+        .unwrap_err(),
+        E::Arithmetic(tensor_geometry::bigint::BigIntError::LimbLimit)
+    );
+    let p = PrimeField::new(5).unwrap();
+    assert_eq!(
+        execute_modular_integer_dense_network(
+            &[],
+            &inputs,
+            DenseNetworkOrder::Greedy,
+            &[p],
+            ModularIntegerNetworkLimits { max_primes: 0, ..l },
+            &mut budget()
+        )
+        .unwrap_err(),
+        E::TooManyPrimes { count: 1, limit: 0 }
+    );
+}
