@@ -351,3 +351,65 @@ fn materialize_cancels_primitive_coordinate_before_large_numerator_product() {
         sr(&[(0, 1i128 << 31, 3), (1, -(1i128 << 31), 5)])
     );
 }
+
+#[test]
+fn materializing_empty_support_needs_no_scale_arithmetic_after_admission() {
+    use tensor_geometry::{
+        explicit::Limits,
+        network_execute::{
+            ModularRationalNetworkError, RationalScaleError, materialize_modular_rational_network,
+        },
+    };
+    let a = rats(&[(1, 3), (-1, 3)]);
+    let b = ints(&[1, 1]);
+    let huge = rats(&[(1i128 << 120, 1)]);
+    let mut input = vec![
+        LabeledExactTensor {
+            labels: &[1],
+            extents: &[2],
+            entries: ExactNetworkEntries::DenseRational(&a),
+        },
+        LabeledExactTensor {
+            labels: &[1],
+            extents: &[2],
+            entries: ExactNetworkEntries::DenseInteger(&b),
+        },
+    ];
+    for _ in 0..8 {
+        input.push(LabeledExactTensor {
+            labels: &[],
+            extents: &[],
+            entries: ExactNetworkEntries::DenseRational(&huge),
+        });
+    }
+    let mut r = execute_modular_rational_network(
+        &[NetworkIndex {
+            label: 1,
+            cardinality: 2,
+        }],
+        &input,
+        SparseNetworkOrder::Greedy,
+        &[field(5)],
+        ModularSparseIntegerNetworkLimits::default(),
+        &mut budget(),
+    )
+    .unwrap();
+    assert!(r.numerator.entries.is_empty()); // cancellation, not literal zero input
+    let tiny = BigIntLimits {
+        max_limbs: 4,
+        max_work: 0,
+        max_bytes: 0,
+    };
+    let m =
+        materialize_modular_rational_network(&r, Limits::default(), &mut BigIntBudget::new(tiny))
+            .unwrap();
+    assert!(m.entries.is_empty());
+    assert_eq!(m.arithmetic_work, 0);
+    assert_eq!(m.arithmetic_requested_bytes, 0);
+    r.scales[0] = rats(&[(-1, 1)]).pop().unwrap();
+    assert_eq!(
+        materialize_modular_rational_network(&r, Limits::default(), &mut BigIntBudget::new(tiny))
+            .unwrap_err(),
+        ModularRationalNetworkError::Scale(RationalScaleError::NonpositiveScale)
+    );
+}

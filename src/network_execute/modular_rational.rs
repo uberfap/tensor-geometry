@@ -544,30 +544,42 @@ pub fn verify_modular_rational_network(
 // Keep the globally cross-cancelled scale factors separate: the product of
 // the remaining denominators may exceed the limb cap even when an output
 // numerator cancels much of it. Never form that product before cancellation.
+fn admit_scales(
+    scales: &[BigRational],
+    budget: &mut ExecutionBudget,
+    integer: &BigIntBudget,
+) -> Result<(usize, usize)> {
+    budget.entries(scales.len())?;
+    budget.work(scales.len())?;
+    let mut n_count = 0usize;
+    let mut d_count = 0usize;
+    for scale in scales {
+        admit_rational(scale, integer)?;
+        if scale.is_zero() || scale.is_negative() {
+            return Err(RationalScaleError::NonpositiveScale.into());
+        }
+        n_count += usize::from(scale.numerator().try_to_u64() != Some(1));
+        d_count += usize::from(scale.denominator().try_to_u64() != Some(1));
+    }
+    Ok((n_count, d_count))
+}
 struct FactoredScale {
-    numerators: Vec<BigInt>,
+    // All numerator scale factors are coprime to every denominator factor
+    // after cross-cancellation. Their product must divide every nonzero
+    // reduced output numerator, so forming it once cannot cause a false
+    // limb failure for an otherwise representable nonzero output.
+    numerator_product: BigInt,
     denominators: Vec<BigInt>,
 }
 impl FactoredScale {
     fn new(
         scales: &[BigRational],
+        counts: (usize, usize),
         budget: &mut ExecutionBudget,
         integer: &mut BigIntBudget,
     ) -> Result<Self> {
-        budget.entries(scales.len())?;
-        budget.work(scales.len())?;
-        let mut n_count = 0usize;
-        let mut d_count = 0usize;
-        for scale in scales {
-            admit_rational(scale, integer)?;
-            if scale.is_zero() || scale.is_negative() {
-                return Err(RationalScaleError::NonpositiveScale.into());
-            }
-            n_count += usize::from(scale.numerator().try_to_u64() != Some(1));
-            d_count += usize::from(scale.denominator().try_to_u64() != Some(1));
-        }
-        let mut numerators = budget.reserve(n_count)?;
-        let mut denominators = budget.reserve(d_count)?;
+        let mut numerators = budget.reserve(counts.0)?;
+        let mut denominators = budget.reserve(counts.1)?;
         budget.work(scales.len())?;
         for scale in scales {
             if scale.numerator().try_to_u64() != Some(1) {
@@ -595,8 +607,33 @@ impl FactoredScale {
                 }
             }
         }
+        budget.work(numerators.len())?;
+        let mut numerator_product = BigInt::from_u64(1, integer)?;
+        for n in numerators {
+            if n.try_to_u64() != Some(1) {
+                numerator_product = numerator_product.checked_mul(&n, integer)?;
+            }
+        }
+        budget.work(denominators.len())?;
+        denominators.retain(|d| d.try_to_u64() != Some(1));
+        // If a conservative sum-of-limb-counts bound proves the denominator
+        // product fits, aggregate once. Otherwise retain factored scales
+        // and allow individual coordinate cancellation before multiplication.
+        budget.work(denominators.len())?;
+        let limb_sum = denominators
+            .iter()
+            .try_fold(0usize, |s, d| s.checked_add(d.limb_len()));
+        if denominators.len() > 1 && limb_sum.is_some_and(|s| s <= integer.limits().max_limbs) {
+            budget.work(denominators.len())?;
+            let mut product = BigInt::from_u64(1, integer)?;
+            for d in &denominators {
+                product = product.checked_mul(d, integer)?;
+            }
+            denominators.clear();
+            denominators.push(product);
+        }
         Ok(Self {
-            numerators,
+            numerator_product,
             denominators,
         })
     }
@@ -614,21 +651,23 @@ impl FactoredScale {
         let mut denominator = BigInt::from_u64(1, integer)?;
         for d in &self.denominators {
             budget.work(1)?;
-            if d.try_to_u64() == Some(1) {
+            if numerator.try_to_u64() == Some(1) {
+                denominator = denominator.checked_mul(d, integer)?;
                 continue;
             }
             let g = numerator.checked_gcd(d, integer)?;
-            numerator = exact_quotient(&numerator, &g, integer)?;
-            let remaining = exact_quotient(d, &g, integer)?;
-            if remaining.try_to_u64() != Some(1) {
-                denominator = denominator.checked_mul(&remaining, integer)?;
+            if g.try_to_u64() == Some(1) {
+                denominator = denominator.checked_mul(d, integer)?;
+            } else {
+                numerator = exact_quotient(&numerator, &g, integer)?;
+                let remaining = exact_quotient(d, &g, integer)?;
+                if remaining.try_to_u64() != Some(1) {
+                    denominator = denominator.checked_mul(&remaining, integer)?;
+                }
             }
         }
-        for n in &self.numerators {
-            budget.work(1)?;
-            if n.try_to_u64() != Some(1) {
-                numerator = numerator.checked_mul(n, integer)?;
-            }
+        if self.numerator_product.try_to_u64() != Some(1) {
+            numerator = numerator.checked_mul(&self.numerator_product, integer)?;
         }
         if negative {
             numerator = numerator.into_negated();
@@ -686,11 +725,17 @@ pub fn materialize_modular_rational_network(
         return Err(ModularIntegerNetworkError::OutputShapeMismatch.into());
     }
     admit_sparse(&candidate.numerator.entries, volume, &mut budget, integer)?;
-    let scale = FactoredScale::new(&candidate.scales, &mut budget, integer)?;
+    let scale_counts = admit_scales(&candidate.scales, &mut budget, integer)?;
     let mut entries = budget.reserve(candidate.numerator.entries.len())?;
     budget.work(candidate.numerator.entries.len())?;
-    for (offset, value) in &candidate.numerator.entries {
-        entries.push((*offset, scale.apply(value, &mut budget, integer)?));
+    // Empty support needs no scale arithmetic after complete admission.
+    // In particular, do not multiply scales whose product cannot fit
+    // when the exact rational output is zero.
+    if !candidate.numerator.entries.is_empty() {
+        let scale = FactoredScale::new(&candidate.scales, scale_counts, &mut budget, integer)?;
+        for (offset, value) in &candidate.numerator.entries {
+            entries.push((*offset, scale.apply(value, &mut budget, integer)?));
+        }
     }
     let (requested_bytes, execution_work) = budget.usage();
     Ok(ModularRationalNetworkMaterialization {
