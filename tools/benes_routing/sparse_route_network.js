@@ -50,11 +50,11 @@ function verifyRouteNetwork(permutation,valueCount,network,limits=DEFAULT_NETWOR
   const external=new Map(),edges=new Map(),occ=new Map(),pins=new Map();
   function label(x){nonnegative(x,'label');if(x>=limits.maxLabels)throw new RangeError('label bound');return x;}
   function registerPort(a,side,index){label(a);if(external.has(a))throw new RangeError('duplicate boundary label');external.set(a,{side,index});}
-  network.inputs.forEach((a,i)=>registerPort(a,0,i));network.outputs.forEach((a,i)=>registerPort(a,1,i));
+  for(let i=0;i<n;i++){registerPort(network.inputs[i],0,i);registerPort(network.outputs[i],1,i);}
   let entries=0;
   function touch(a){label(a);occ.set(a,(occ.get(a)||0)+1);if(occ.get(a)>2)throw new RangeError('label incidence');if(!edges.has(a))edges.set(a,[]);}
   for(let f of network.factors){
-    if(!f||!Array.isArray(f.labels)||!Array.isArray(f.shape)||!Array.isArray(f.entries)||(f.labels.length!==1&&f.labels.length!==2)||f.shape.length!==f.labels.length||f.shape.some(d=>d!==valueCount))throw new TypeError('factor axes');
+    if(!f||!Array.isArray(f.labels)||!Array.isArray(f.shape)||!Array.isArray(f.entries)||(f.labels.length!==1&&f.labels.length!==2)||f.shape.length!==f.labels.length||Array.from(f.shape).some(d=>d!==valueCount))throw new TypeError('factor axes');
     entries=add(entries,f.entries.length,'entry count');if(entries>limits.maxEntries)throw new RangeError('entry budget');
     const [a,b]=f.labels;
     if(f.labels.length===1){
@@ -81,7 +81,7 @@ function verifyRouteNetwork(permutation,valueCount,network,limits=DEFAULT_NETWOR
       let input=ports.find(x=>x.side===0),out=ports.find(x=>x.side===1);actual[input.index]=out.index;
     }else if(ports.length!==0||fixed.length!==2)throw new RangeError('free cycle or mismatched component');
   }
-  if(actual.some((v,i)=>v!==permutation[i])||Array.from({length:n},(_,i)=>actual[i]).some((v,i)=>v!==permutation[i]))return false;
+  for(let i=0;i<n;i++)if(actual[i]!==permutation[i])return false;
   return {labels:occ.size,factors:network.factors.length,entries,components};
 }
 module.exports={DEFAULT_NETWORK_LIMITS,compileRouteNetwork,verifyRouteNetwork};
